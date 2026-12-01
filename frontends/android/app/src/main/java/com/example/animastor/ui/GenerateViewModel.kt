@@ -210,8 +210,13 @@ class GenerateViewModel(
         try {
             val panel = _repository.getGenerateProgressPanel(currentBookId)
             val counts = _repository.getWorkerCounts()
+            // The VBook window's source of truth after a reload is /agent-status,
+            // not the aborted POST answer (a phone can drop the long POST).
+            val agentStatus = runCatching { _repository.getAgentStatus(currentBookId) }.getOrNull()
+            restoreVBookProgressFromAgentStatus(agentStatus)
             val hasActiveGpuTasks = panel.any_incomplete
-            val hasActiveWorkers = hasActiveGpuTasks || counts.active_vbook > 0
+            val vbookRunning = agentStatus?.active == true
+            val hasActiveWorkers = hasActiveGpuTasks || counts.active_vbook > 0 || vbookRunning
 
             if (hasActiveWorkers) {
                 Log.i(TAG, "checkAndRestoreGenerationState: active workers found (a=${counts.active_audio} i=${counts.active_image} v=${counts.active_video} vb=${counts.active_vbook}) — restoring generation state")
@@ -226,6 +231,32 @@ class GenerateViewModel(
             }
         } catch (e: Exception) {
             Log.w(TAG, "checkAndRestoreGenerationState failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Fill the VBook progress from the /agent-status poll taken at screen open
+     * (web parity, bug 8 of the 01.12 recon): a window that is still running
+     * shows its spinner row again; a window that failed while the app was
+     * closed shows the red FAILED row (unless that session's row was removed).
+     * A paused window stays quiet — its green row belongs to the click that
+     * ran it, not to a fresh screen open.
+     */
+    private fun restoreVBookProgressFromAgentStatus(status: com.example.animastor.repository.AgentStatusResponse?) {
+        if (status == null) return
+        if (status.session_status == "failed") {
+            updateVBookProgress(status)
+            val restored = _uiState.value.vbookProgress ?: return
+            if (VBookFailures.isFailedAndDismissed(restored, dismissedVBookFailureSessionId)) {
+                clearVBookProgress()
+                return
+            }
+            _generationStatus.value = GenerationStatus.ERROR
+            return
+        }
+        if (status.active) {
+            updateVBookProgress(status)
+            _generationStatus.value = GenerationStatus.RUNNING
         }
     }
 
@@ -456,6 +487,10 @@ class GenerateViewModel(
      * newer session. Mirrors the mobile web's vbookPollToken.
      */
     private var vbookPollToken = 0
+
+    /** The agent session whose FAILED row the user removed with ✕ (the backend
+     *  keeps reporting the same terminal session until a new window runs). */
+    private var dismissedVBookFailureSessionId: String? = null
 
     /** `true` while this client's POST /bootstrap | /bootstrap-next-window is
      *  in flight (repeated-tap guard; web parity: poll.isBootstrapInFlight). */
@@ -706,6 +741,9 @@ class GenerateViewModel(
         // before the POST and recorded (with the session as it was) so that an
         // up-front refusal can undo them (web parity: settleRefusedStart).
         val armed = GenerationStartArming.arm(startPort, bookId)
+        // «Следующая команда генерации тоже убирает её»: a new GPU command
+        // removes the red VBook failure row (a terminal notice, not live work).
+        if (_uiState.value.vbookProgress?.stage == VBookStage.FAILED) dismissVBookFailure()
 
         // 🔧 FIX: Don't cancel previous generationJob — parallel generations are
         // independent. The POST /generate call is fire-and-forget; its response
@@ -932,13 +970,18 @@ class GenerateViewModel(
                 // finished, paused), keep the progress block + timer alive and
                 // let the poller track it to completion. Only tear down on a
                 // genuine failure (no active session). Mirrors the mobile web.
-                val agentStillAlive = runCatching {
-                    val st = _repository.getAgentStatus(bid)
-                    st.active || st.session_status == "paused"
-                }.getOrDefault(false)
+                val agentStatus = runCatching { _repository.getAgentStatus(bid) }.getOrNull()
+                val agentStillAlive = agentStatus != null &&
+                    (agentStatus.active || agentStatus.session_status == "paused")
                 if (agentStillAlive) {
                     Log.i(TAG, "startVBookGeneration: agent still active after client-side failure — keeping UI alive")
                     pollVBookProgress(bid, token)
+                } else if (agentStatus?.session_status == "failed") {
+                    // The window died (a phone can drop the long POST): show the
+                    // reason instead of silently clearing the progress block.
+                    Log.w(TAG, "startVBookGeneration: window failed — showing the FAILED row")
+                    updateVBookProgress(agentStatus)
+                    _generationStatus.value = GenerationStatus.ERROR
                 } else {
                     Log.w(TAG, "startVBookGeneration: no active agent session — tearing down")
                     clearVBookProgress()
@@ -991,6 +1034,15 @@ class GenerateViewModel(
                 // continuation — one window per click). Finalize this window
                 // immediately with the real counter (e.g. "3/3") — never
                 // auto-advance to the next window.
+                // Failed window: terminal. Show the reason (FAILED row) and stop
+                // this loop WITHOUT the success handoff (no SUCCESS, no
+                // applyGenerationResults, no green “Done”).
+                if (status.session_status == "failed") {
+                    updateVBookProgress(status)
+                    _generationStatus.value = GenerationStatus.ERROR
+                    return
+                }
+
                 if (status.session_status == "paused") {
                     if (status.progress_msg != null) {
                         updateVBookProgress(status)
@@ -1456,6 +1508,24 @@ class GenerateViewModel(
         val bid = bookId.takeIf { it.isNotBlank() } ?: return VBookProgress(stage = VBookStage.IDLE)
         return try {
             val status = _repository.getAgentStatus(bid)
+            // A failed agent session is a TERMINAL window outcome, not
+            // “inactive → Done”: the backend reports status `failed` with the
+            // human reason in progress_msg (and no machine code). Show the
+            // FAILED row and keep it — only the user (✕ / the next command)
+            // removes it. A fresh POST of this screen may already be running
+            // while the previous failed session is still the latest row —
+            // never resurrect it then.
+            if (status.session_status == "failed") {
+                if (bootstrapInFlight) {
+                    return _uiState.value.vbookProgress ?: VBookProgress(stage = VBookStage.IDLE)
+                }
+                updateVBookProgress(status)
+                val restored = _uiState.value.vbookProgress ?: VBookProgress(stage = VBookStage.IDLE)
+                return if (VBookFailures.isFailedAndDismissed(restored, dismissedVBookFailureSessionId)) {
+                    clearVBookProgress()
+                    _uiState.value.vbookProgress ?: VBookProgress(stage = VBookStage.IDLE)
+                } else restored
+            }
             // 'paused' = the current window finished and the agent is idle,
             // waiting for the user to press "Генерировать далее" (manual
             // continuation) — that is a terminal state for this window, so it
@@ -1485,6 +1555,7 @@ class GenerateViewModel(
                             }
                         }
                         VBookStage.COMPLETED -> { /* keep — the 10s display window finalises the session normally */ }
+                        VBookStage.FAILED -> { /* keep — only the user removes the row */ }
                         VBookStage.IDLE -> { /* keep idle */ }
                     }
                 }
@@ -1509,6 +1580,14 @@ class GenerateViewModel(
      * Early stages (extracting_chars, analyzing) have no counters → cyclic display.
      */
     private fun updateVBookProgress(status: com.example.animastor.repository.AgentStatusResponse) {
+        val prev = _uiState.value.vbookProgress
+        // Failed session → a terminal FAILED row with the reason (agent-status
+        // carries no machine code; the UI still lets the user repeat it).
+        if (status.session_status == "failed") {
+            val failed = VBookFailures.failedProgress(prev, status)
+            _uiState.update { state -> state.copy(vbookProgress = failed) }
+            return
+        }
         val stage = when (status.step_type) {
             // Scene-unit steps — show scene counter (x/y).
             // "create_scenes" is excluded because AI hasn't determined
@@ -1559,7 +1638,8 @@ class GenerateViewModel(
                     // backend's Russian progress message in English UIs for a
                     // render cycle. startVBookGeneration resets VBookProgress, so
                     // it never leaks across runs.
-                    stepType = status.step_type ?: prevStepType
+                    stepType = status.step_type ?: prevStepType,
+                    sessionId = status.session_id ?: state.vbookProgress?.sessionId
                 )
             )
         }
@@ -1856,7 +1936,7 @@ class GenerateViewModel(
      */
     private val progressStream: ProgressStream by lazy {
         ProgressStream(viewModelScope).apply {
-            onProgressEvent = { event ->
+            onProgressEvent = eventLoop@ { event ->
                 // О1 (web parity, state/panelRefresh.ts): generation_complete or a
                 // v2 `progress` (command_id) → the Generator re-polls the panel now.
                 if (PollRequests.sseEventRequestsPanelRefresh(event.type, event.command_id)) {
@@ -1884,6 +1964,25 @@ class GenerateViewModel(
                     )}
                 }
                 if (event.type == "vbook" || event.isVBook()) {
+                    // A terminal window error (bootstrap.js `_progress({stage:'error'})`)
+                    // carries the reason; it must not degrade into an “Analyzing”
+                    // spinner that later disappears as “Done” (web parity).
+                    if (event.vbookStage == "error") {
+                        val reason = event.vbookMessage?.takeIf { it.isNotBlank() }
+                        _uiState.update { it.copy(
+                            vbookProgress = VBookProgress(
+                                stage = VBookStage.FAILED,
+                                sceneIndex = -1,
+                                scenesInWindow = 1,
+                                message = null,
+                                stepType = "error",
+                                errorMessage = reason,
+                                errorCode = event.error_code
+                            )
+                        )}
+                        _generationStatus.value = GenerationStatus.ERROR
+                        return@eventLoop
+                    }
                     // VBook progress via SSE — update VBookProgress directly
                     val stage = when (event.vbookStage) {
                         // Only show scene counter on unit-stage SSE events.
@@ -2030,6 +2129,17 @@ class GenerateViewModel(
             if (ok) _dismissedTaskIds.add(taskId)
             onResult(ok)
         }
+    }
+
+    /**
+     * ✕ of the red VBook failure row — local only: no backend call, the failed
+     * window is already terminal on the server. The next generation command
+     * removes the row anyway (startVBookGeneration resets the progress;
+     * startGeneration calls this when the stage is FAILED).
+     */
+    fun dismissVBookFailure() {
+        dismissedVBookFailureSessionId = _uiState.value.vbookProgress?.sessionId
+        clearVBookProgress()
     }
 
     /**
@@ -2197,7 +2307,23 @@ class GenerateViewModel(
 
         // ── VBook worker (local state) ──
         if (vbookProgress != null && vbookProgress.stage != VBookStage.IDLE) {
-            if (vbookProgress.stage == VBookStage.COMPLETED) {
+            if (vbookProgress.stage == VBookStage.FAILED) {
+                // Failed window: an ordinary red status row with the reason,
+                // no spinner and no 10s display window (done=false ⇒ never
+                // expired); only the user (✕ / next command) removes it.
+                rows.add(TaskRow(
+                    taskId = "vbook",
+                    type = "vbook",
+                    label = labels.vbookLabel,
+                    ready = 0,
+                    total = 1,
+                    percent = 0,
+                    done = false,
+                    state = TaskRowState.FAILED,
+                    errorCode = vbookProgress.errorCode,
+                    errorMessage = vbookProgress.errorMessage
+                ))
+            } else if (vbookProgress.stage == VBookStage.COMPLETED) {
                 val vbookKey = rowTaskKey("vbook", "vbook", null, null)
                 // Record completion timestamp if not already set
                 if (!taskCompletedAt.containsKey(vbookKey)) {
@@ -2319,7 +2445,12 @@ class GenerateViewModel(
         val anyActive = rows.any { it.state == TaskRowState.ACTIVE }
 
         if (!anyActive) {
-            // All remaining workers are done but still within 10s display window
+            // All remaining workers are done but still within 10s display window.
+            // Only stopped rows left (failed VBook window / a stopped GPU
+            // command) → nothing is running any more: release the session latch
+            // so the header stops claiming work in flight and the button offers
+            // the next command (web parity).
+            if (rows.none { it.done }) _isRegenerating.value = false
             return ProgressPanelState.Rows(rows)
         }
 
@@ -2489,7 +2620,17 @@ data class VBookProgress(
     /** Machine stage id (SSE `stage` / agent-status `step_type`) — mapped to a
      *  localized status via TaskLabels.vbookStageLabel; null when the backend
      *  didn't report one. */
-    val stepType: String? = null
+    val stepType: String? = null,
+    /** Human-readable reason of a FAILED window (backend progress_msg /
+     *  SSE error message). Shown as the row's status; null when unknown. */
+    val errorMessage: String? = null,
+    /** Machine error code of a FAILED window when the backend reports one
+     *  (SSE `error_code`, e.g. reasoning_budget_exhausted). /agent-status has
+     *  no code field today — the row falls back to errorMessage. */
+    val errorCode: String? = null,
+    /** Session this progress belongs to (`/agent-status` session_id) — the
+     *  host keys «✕ remove the failed row» on it. */
+    val sessionId: String? = null
 )
 
 enum class VBookStage {
@@ -2500,7 +2641,10 @@ enum class VBookStage {
     /** AI is creating scenes and writing units */
     CREATING_SCENES,
     /** All windows processed */
-    COMPLETED
+    COMPLETED,
+    /** The window failed (backend agent session `failed`) — the reason is in
+     *  errorMessage; nothing is shown as “Done” and nothing auto-restarts. */
+    FAILED
 }
 
 // ── Shared data types ────────────────────────────────────────────

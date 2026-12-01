@@ -280,6 +280,11 @@
     <string name="progress_cover_generating">Генерация обложки...</string>
     <string name="progress_vbook_analyzing">Анализ...</string>
     <string name="progress_vbook_scenes">%1$d/%2$d</string>
+    <!-- Failed VBook window (backend agent session `failed`): the red row of the
+         VBook section, ↻ repeat this window / ✕ remove the row. 1:1 with web i18n.ts. -->
+    <string name="vbook_failed_row">VBook — ошибка окна</string>
+    <string name="vbook_failed_generic">Окно не сгенерировано — причина неизвестна</string>
+    <string name="vbook_failed_retry">Повторить это окно</string>
     <!-- VBook agent stage statuses (PROGRESS_STAGES) — 1:1 with mobile web i18n.ts.
          The backend sends a machine stage/step_type id; the client maps it here so
          the status follows the UI language instead of the backend's Russian text. -->
