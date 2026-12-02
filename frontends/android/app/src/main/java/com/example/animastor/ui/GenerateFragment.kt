@@ -620,6 +620,31 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 rowBinding.workerTimer.visibility = View.GONE
                 rowBinding.workerProgressBar.visibility = View.GONE
                 rowBinding.workerStopButton.visibility = View.GONE
+            } else if (taskRow.type == "vbook" && taskRow.state == TaskRowState.FAILED) {
+                // Failed VBook window (backend agent session `failed`, web parity
+                // GeneratePage.VBookFailedRow): the ordinary section status row,
+                // red, with the human reason in place of the timer, ↻ repeat this
+                // window (the same call as «Генерировать далее», only on tap) and
+                // ✕ remove the row. Never disappears / restarts by itself.
+                val reason = taskRow.errorMessage
+                val status = if (ReasoningSettings.isReasoningBudgetError(reason)) {
+                    requireContext().heroStr(ReasoningSettings.budgetTextKey(ReasoningSettings.budgetProvider(reason)))
+                } else reason?.takeIf { it.isNotBlank() } ?: getString(R.string.vbook_failed_generic)
+                rowBinding.workerName.text = getString(R.string.vbook_failed_row)
+                rowBinding.workerName.setTextColor(errorColor)
+                rowBinding.workerCount.visibility = View.GONE
+                rowBinding.workerPercent.visibility = View.GONE
+                rowBinding.workerTimer.text = getString(R.string.task_status_failed, status)
+                rowBinding.workerTimer.setTextColor(errorColor)
+                rowBinding.workerTimer.ellipsize = android.text.TextUtils.TruncateAt.END
+                rowBinding.workerTimer.maxWidth = (resources.displayMetrics.widthPixels * 0.45f).toInt()
+                rowBinding.workerTimer.visibility = View.VISIBLE
+                rowBinding.workerProgressBar.visibility = View.GONE
+                rowBinding.workerCaption.visibility = View.GONE
+                bindVBookFailedRowButtons(rowBinding)
+                // Tag for refreshTimerDisplay: static row (status, not a timer)
+                row.tag = taskRow
+                stoppedKeys += GeneratorCommands.stoppedRowKey(taskRow.taskId, taskRow.type, taskRow.chapterId, taskRow.sceneId, taskRow.state)
             } else if (taskRow.state == TaskRowState.FAILED) {
                 // Задача K (2026-11-05) — a stopped command (failed) looks like an
                 // ordinary progress row: name, ready/total, percent, the bar at its
@@ -1159,6 +1184,28 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
     /** Задача K — double-tap guard state of the stopped rows (re-inflated every poll). */
     private val stoppedRowGuard = GeneratorCommands.StoppedRowGuard()
     private var lastRenderedRows: List<TaskRow> = emptyList()
+
+    /** ↻ «Повторить это окно» / ✕ «Снять» of the failed VBook row (same 400 ms
+     *  guard as the stopped rows; the row is re-inflated every poll). */
+    private fun bindVBookFailedRowButtons(rowBinding: ItemWorkerProgressBinding) {
+        val key = "vbook:failed"
+        stoppedRowGuard.onRendered(key, System.currentTimeMillis())
+        rowBinding.workerContinueButton.visibility = View.VISIBLE
+        rowBinding.workerContinueButton.contentDescription = getString(R.string.vbook_failed_retry)
+        rowBinding.workerContinueButton.setOnClickListener {
+            if (!stoppedRowGuard.accept(key, System.currentTimeMillis())) return@setOnClickListener
+            stoppedRowGuard.begin(key)
+            viewModel.startVBookGeneration()
+            stoppedRowGuard.end(key)
+        }
+        rowBinding.workerStopButton.visibility = View.VISIBLE
+        rowBinding.workerStopButton.contentDescription = getString(R.string.task_dismiss)
+        rowBinding.workerStopButton.setOnClickListener {
+            if (!stoppedRowGuard.accept(key, System.currentTimeMillis())) return@setOnClickListener
+            viewModel.dismissVBookFailure()
+            renderTaskRowsToSections(lastRenderedRows)
+        }
+    }
 
     /** ▶ «Продолжить» / ■ «Снять» of a stopped row (same size/style as the active ■). */
     private fun bindStoppedRowButtons(rowBinding: ItemWorkerProgressBinding, taskRow: TaskRow, now: Long) {

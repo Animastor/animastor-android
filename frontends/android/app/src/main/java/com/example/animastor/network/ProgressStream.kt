@@ -50,6 +50,10 @@ data class ProgressEvent(
     val window_start_scene: Int? = null,
     /** Human-readable PROGRESS_STAGES text from backend (e.g. "⟳ Извлекаю персонажей...") */
     val message: String? = null,
+    /** Terminal error only (stage == "error"): machine code + who answered
+     *  (bootstrap.js errorProgressFields — reasoning_budget_exhausted etc.). */
+    val error_code: String? = null,
+    val provider_source: String? = null,
     // ── Parallel AI Analysis (web parity f661a922) ──
     // type == "analysis" — per-task event from parallel-analysis-orchestrator.js.
     // The 'analysis' type is ADDITIVE: existing 'vbook' / 'generation_complete' /
