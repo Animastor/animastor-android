@@ -968,6 +968,14 @@
     <string name="hero_ref_cand_failed">не удалось</string>
     <string name="hero_ref_cand_passed">проверка пройдена</string>
     <string name="hero_ref_cand_rejected">проверка не пройдена</string>
+    <string name="hero_ref_cand_review">проверьте</string>
+    <string name="hero_ref_review">Проверьте: %1$s</string>
+    <string name="hero_ref_note_transcript">текст расходится на %1$s %% (без пометки — до %2$s %%)</string>
+    <string name="hero_ref_note_head">до первого слова %1$s с тишины или шума</string>
+    <string name="hero_ref_note_head_words">в начале лишнее «%2$s», до первого слова %1$s с</string>
+    <string name="hero_ref_note_tail">после последнего слова %1$s с тишины или шума</string>
+    <string name="hero_ref_note_tail_words">после последнего слова лишнее «%2$s», %1$s с</string>
+    <string name="hero_ref_note_timing">нет разметки слов — начало и конец не проверены</string>
     <string name="hero_possible_duplicate">Возможно, это тот же герой, что «%1$s».</string>
     <string name="hero_dirty_scenes">Изменение затронуло сцен: %1$s (%2$s) — они будут пересозданы при следующей генерации.</string>
     <string name="hero_broken_file_hint">Имя файла — не id героя; удаляется только этот файл.</string>

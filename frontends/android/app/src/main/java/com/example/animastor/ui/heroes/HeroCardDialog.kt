@@ -263,12 +263,16 @@ class HeroCardDialog(
 
     private fun candidateRow(c: VoiceCandidate, pinnedRef: Boolean): View {
         val box = column(ctx).apply { setPadding(0, ctx.dp(6), 0, ctx.dp(6)); tag = "candidate:${c.name}" }
-        val line = HeroModel.candidateLine(c.status, c.verification, c.verification_problems, c.error)
+        val line = HeroModel.candidateLine(c.status, c.verification, c.verification_problems, c.error, c.verdict)
         val state = ctx.heroStr(line.key) + if (line.detail.isNotEmpty()) ": ${line.detail}" else ""
         val duration = c.duration_ms?.let { String.format(java.util.Locale.ROOT, "%.1f s", it / 1000.0) }
         box.addView(hint(ctx, listOfNotNull(c.name, c.source, state, duration).joinToString(" · ")))
         val uploaded = c.source == "uploaded"
         if (!c.ref_text.isNullOrEmpty() && !uploaded) box.addView(label(ctx, "«${c.ref_text}»", 13f))
+        HeroCardLogic.verdictLine(c) { key, args -> ctx.heroStr(key, *args.toTypedArray()) }?.let { v ->
+            box.addView(if (v.review) banner(ctx, v.text, "warn").apply { tag = "hero-ref-review" }
+            else hint(ctx, v.text).apply { tag = "hero-ref-verdict-notes" })
+        }
         if (HeroCardLogic.showHeard(c)) heardViews(c).forEach { box.addView(it) }
         if (uploaded && c.status == "ready") {
             box.addView(field(ctx, ctx.heroStr("hero_ref_text"), refTexts[c.name] ?: c.ref_text ?: "") { refTexts[c.name] = it })

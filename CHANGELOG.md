@@ -3,6 +3,18 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.3.12 (25) — 2026-12-06 — референс голоса: вердикт approved / review / retry_needed (ветка `feat/voice-ref-verdict-tail`)
+
+- Паритет с web (`HeroCard.tsx` `VerdictNotes`), нормативно — `animastor-docs` `architecture/VOICE_REFERENCES.md` §5.6,
+  `05-frontend/HERO_CARD.md` §6. Backend policy 3: `verdict`, `verdict_warnings`, `head_check`, `tail_check`.
+- `review` (verification `passed`): «Сделать референсом» остаётся, состояние «проверьте» и жёлтая строка
+  «Проверьте: <причины>» (расхождение текста, секунды до первого / после последнего слова, лишние слова там,
+  «нет разметки слов»); распознанный текст — и при `transcript_review`.
+- `retry_needed` из-за `head_excess` / `tail_excess` — как failed (без «Использовать всё равно»), с секундами.
+- `approved` = как passed; сервер без `verdict` — поведение прежнее.
+- Хелперы `HeroModel.isReviewCandidate / verdictNotes / secondsLabel`, `HeroCardLogic.verdictLine`;
+  `VoiceEdgeCheck` в `HeroApi.kt`. JVM-тесты на тех же случаях, что web.
+
 ## 0.3.11 (24) — 2026-12-05 — плеер: сцена без готового аудио играет заглушку (ветка `fix/player-placeholder-fallback`)
 
 - Причина: `reports/2026-12-05/player-placeholder-fallback.md` — после озвученной главы плеер

@@ -1008,6 +1008,14 @@
     <string name="hero_ref_cand_failed">failed</string>
     <string name="hero_ref_cand_passed">check passed</string>
     <string name="hero_ref_cand_rejected">check failed</string>
+    <string name="hero_ref_cand_review">check it</string>
+    <string name="hero_ref_review">Check: %1$s</string>
+    <string name="hero_ref_note_transcript">the text differs by %1$s %% (unmarked up to %2$s %%)</string>
+    <string name="hero_ref_note_head">%1$s s of silence or noise before the first word</string>
+    <string name="hero_ref_note_head_words">extra «%2$s» at the start, %1$s s before the first word</string>
+    <string name="hero_ref_note_tail">%1$s s of silence or noise after the last word</string>
+    <string name="hero_ref_note_tail_words">extra «%2$s» after the last word, %1$s s</string>
+    <string name="hero_ref_note_timing">no word timings — start and end not checked</string>
     <string name="hero_possible_duplicate">This may be the same hero as «%1$s».</string>
     <string name="hero_dirty_scenes">The change affected %1$s scenes (%2$s) — they are redrawn on the next generation.</string>
     <string name="hero_broken_file_hint">The file name is not a hero id; only this file is deleted.</string>

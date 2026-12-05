@@ -126,10 +126,27 @@ object HeroCardLogic {
     fun canOverride(c: VoiceCandidate, pinnedRef: Boolean): Boolean =
         !pinnedRef && HeroModel.canOverrideCandidate(c.status, c.verification, c.pinned, c.overridable)
 
-    /** Should the recognised text be shown (a ready designed candidate that did not pass)? */
+    /** Should the recognised text be shown (a ready designed candidate that did not pass, or a review on the text)? */
     fun showHeard(c: VoiceCandidate): Boolean =
-        c.status == "ready" && c.verification != "passed" && c.source != "uploaded" &&
+        c.status == "ready" && c.source != "uploaded" &&
+            (c.verification != "passed" || (c.verdict_warnings ?: emptyList()).contains("transcript_review")) &&
             (HeroModel.transcriptSegments(c.transcript_diff).isNotEmpty() || !c.asr_transcript.isNullOrEmpty())
+
+    /**
+     * The verdict line of a candidate (web VerdictNotes): review → yellow «Проверьте: …»
+     * (`review = true`), retry_needed on head / tail → the seconds; null when there is nothing to say.
+     * `str` resolves a key with args (Context.heroStr in the dialog).
+     */
+    data class VerdictLine(val text: String, val review: Boolean)
+
+    fun verdictLine(c: VoiceCandidate, str: (String, List<String>) -> String): VerdictLine? {
+        if (c.status != "ready" || c.source == "uploaded") return null
+        val notes = HeroModel.verdictNotes(c)
+        if (notes.isEmpty()) return null
+        val text = notes.joinToString("; ") { str(it.key, it.args) }
+        return if (HeroModel.isReviewCandidate(c.status, c.verification, c.verdict)) VerdictLine(str("hero_ref_review", listOf(text)), true)
+        else VerdictLine(text, false)
+    }
 
     /** A marked range of the recognised text: op insert (highlighted) | delete (struck out). */
     data class Mark(val op: String, val start: Int, val end: Int)

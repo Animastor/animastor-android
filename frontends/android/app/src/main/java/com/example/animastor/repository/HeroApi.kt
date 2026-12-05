@@ -155,6 +155,27 @@ data class VoiceCandidate(
     val overridable: Boolean? = null,
     /** Pinned by a person past a failed check. */
     val verification_override: Boolean? = null,
+    /**
+     * Verdict of policy 3 (VOICE_REFERENCES.md §5.6): approved = passed; review = may be pinned,
+     * shown «проверьте: …» (verdict_warnings); retry_needed = failed. Absent on older servers.
+     */
+    val verdict: String? = null,
+    /** Review reasons: transcript_review | head_review | tail_review | timing_unavailable. */
+    val verdict_warnings: List<String>? = null,
+    /** CER up to which a candidate is «review» rather than «retry_needed». */
+    val transcript_cer_review_max: Double? = null,
+    /** Sound before the first / after the last word of the phrase (Whisper word timestamps). */
+    val head_check: VoiceEdgeCheck? = null,
+    val tail_check: VoiceEdgeCheck? = null,
+)
+
+/** One edge of a candidate: seconds of sound outside the phrase and the words heard there. */
+data class VoiceEdgeCheck(
+    /** ok | review | retry_needed | unavailable */
+    val status: String? = null,
+    val raw_sec: Double? = null,
+    val excess_sec: Double? = null,
+    val extra_words: List<String>? = null,
 )
 
 /** One segment of transcript_diff: op equal | insert (heard, not in the phrase) | delete (in the phrase, not heard). */
