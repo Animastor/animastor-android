@@ -290,8 +290,12 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         binding?.playButton?.setOnClickListener {
             val phase = playbackViewModel.uiState.value.phase
             Log.i(TAG, "playButton clicked, phase=$phase isPaused=$isPaused player=${videoPlayer != null} rotate=${playbackViewModel.needsRotationResume}")
+            // A placeholder / silent scene (storyboard on the timer, no audio
+            // source) pauses and resumes like any scene even before the first
+            // ExoPlayer exists — only "PLAYING with nothing targeted" restarts.
+            val silentScene = currentAudioFile == null && selectedUnit?.sequence?.isNotEmpty() == true
             when {
-                phase == PlayerPhase.PLAYING && videoPlayer == null -> {
+                phase == PlayerPhase.PLAYING && videoPlayer == null && !silentScene -> {
                     Log.i(TAG, "playButton: player was released, restarting")
                     playbackViewModel.resumeFromCurrentScene()
                 }
@@ -599,11 +603,16 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                             playbackViewModel.lastProcessedSceneSequence = state.chunkSequence
                             val audio = playbackViewModel.pendingSceneAudio
                             val ius = playbackViewModel.pendingSceneIuSequence
-                            if (audio != null && audio.isNotEmpty()) {
-                                handleChunk(audio, playbackViewModel.pendingSceneVideo, playbackViewModel.pendingSceneIuSequence)
-                            } else if (ius != null && ius.isNotEmpty()) {
-                                Log.i(TAG, "no audio — starting timer-based IU cycling")
-                                handleSilentChunk(ius)
+                            // Audio not ready (pending / failed / no file) is a
+                            // placeholder scene, not an error — PlayerSceneFallback.kt.
+                            when (resolveScenePlayback(audio?.size ?: 0, ius)) {
+                                ScenePlaybackMode.AUDIO ->
+                                    handleChunk(audio!!, playbackViewModel.pendingSceneVideo, playbackViewModel.pendingSceneIuSequence)
+                                ScenePlaybackMode.PLACEHOLDER -> {
+                                    Log.i(TAG, "no audio — placeholder scene, timer-based IU cycling")
+                                    handleSilentChunk(ius.orEmpty())
+                                }
+                                ScenePlaybackMode.NOTHING -> handleNothingToPlay(state.chunkSequence)
                             }
                         }
 
@@ -886,6 +895,28 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         updateLayers()
     }
 
+    /** No audio and no unit with text or an image: report it for
+     *  NOTHING_TO_PLAY_SKIP_MS, then move on to the next scene (the book never
+     *  stops on one empty scene). Paused → the skip waits for resume; a new
+     *  scene / seek / stop cancels it (iuCyclingJob). */
+    private fun handleNothingToPlay(sequence: Long) {
+        if (!isAdded) return
+        val sceneKey = playbackViewModel.getCurrentSceneKey() ?: "?"
+        Log.w(TAG, "nothing to play in $sceneKey — skipping in ${NOTHING_TO_PLAY_SKIP_MS} ms")
+        stopAll()
+        showCoverOnly()
+        transition(PlayerState.ShowingStoryboard)
+        playbackViewModel.reportNothingToPlay(sceneKey)
+        iuCyclingJob?.cancel()
+        iuCyclingJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(NOTHING_TO_PLAY_SKIP_MS)
+            while (isActive && isPaused) delay(500)
+            if (!isActive || !isAdded) return@launch
+            if (playbackViewModel.uiState.value.chunkSequence != sequence) return@launch
+            playbackViewModel.onAudioCompleted()
+        }
+    }
+
     /** Timer-based IU cycling for silent scenes (no MediaPlayer needed). */
     private fun startSilentIuCycling() {
         iuCyclingJob?.cancel()
@@ -897,11 +928,9 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                 val ius = sel.sequence
                 if (sel.index >= ius.size) { delay(500); continue }
 
-                // Don't cycle if no images are available
-                if (ius.all { it.status != IuStatus.READY && it.bitmap == null }) {
-                    delay(5000)
-                    continue
-                }
+                // Units without images still run on their duration (the
+                // "missing" placeholder + subtitle) — a placeholder scene must
+                // never stall.
 
                 if (isPaused) {
                     delay(500)

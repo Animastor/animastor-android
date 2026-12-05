@@ -3,6 +3,22 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.3.11 (24) — 2026-12-05 — плеер: сцена без готового аудио играет заглушку (ветка `fix/player-placeholder-fallback`)
+
+- Причина: `reports/2026-12-05/player-placeholder-fallback.md` — после озвученной главы плеер
+  останавливался на неозвученной: «Scene …: Audio not ready for …». Нормативно — `animastor-docs`
+  `05-frontend/PLAYER_STATE_MACHINE_DESIGN.md` §«Сцена без готового аудио». Паритет с web
+  (`@animastor/web-player` 0.1.1, `sceneFallback.ts`).
+- `PlaybackViewModel.fetchSceneData`: `audio_ready=false` — не исключение, а сцена с пустым аудио и юнитами
+  раскадровки (заглушка: тишина, юниты по `duration_ms`, субтитры, картинка или плейсхолдер). Исключение —
+  только при сбое запроса статуса.
+- `PlayerSceneFallback.kt` (чистый): `resolveScenePlayback` → `AUDIO` / `PLACEHOLDER` / `NOTHING`;
+  `NOTHING` — сообщение на 2 с и переход к следующей сцене (`PlayFragment.handleNothingToPlay`).
+  `emitScene` сбрасывает `errorMessage` предыдущей сцены (как web).
+- Тихий цикл юнитов больше не стоит на сцене без картинок (раньше — опрос раз в 5 с без конца);
+  Play/Pause на беззвучной сцене до первого ExoPlayer ставит паузу, а не перезапускает сцену.
+- Тесты: `PlayerSceneFallbackTest.kt` (фикстуры web-набора).
+
 ## 0.3.10 (23) — 2026-12-05 — референс голоса: распознанный текст, «Использовать всё равно» (ветка `feat/voice-ref-cer-override`)
 
 - Паритет с web (`HeroCard.tsx` `VoiceReferenceBlock`): у непрошедшего кандидата — «Распознано: …»

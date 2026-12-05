@@ -539,6 +539,11 @@ class PlaybackViewModel(
         _uiState.update { it.copy(phase = PlayerPhase.SCENE_READY) }
     }
 
+    /** A scene with nothing to play: shown until the next scene starts (emitScene clears it). */
+    fun reportNothingToPlay(sceneKey: String) {
+        _uiState.update { it.copy(errorMessage = nothingToPlayMessage(sceneKey)) }
+    }
+
     fun onAudioCompleted() {
         Log.i(TAG, "onAudioCompleted: index=$currentIndex")
         currentIndex++
@@ -909,7 +914,8 @@ class PlaybackViewModel(
         pendingSceneIuSequence = iuSequence
         pendingSceneHasVideo = hasVideo
         currentVideoVersion = videoVersion
-        _uiState.update { it.copy(phase = PlayerPhase.PLAYING, chunkSequence = seq) }
+        // A new scene clears the previous scene's message (web emitScene parity).
+        _uiState.update { it.copy(phase = PlayerPhase.PLAYING, chunkSequence = seq, errorMessage = null) }
     }
 
     private fun preloadAhead(includeCurrent: Boolean = false) {
@@ -971,16 +977,23 @@ class PlaybackViewModel(
             _repository.getSceneStatus(bookId, chId, scId, buildId)
         }.getOrNull()
 
-        // If audio isn't ready yet, throw so retryWithBackoff retries
-        if (status == null || !status.audio_ready) {
-            // Don't throw immediately on first attempt — the scene might be legitimately
-            // not ready (still generating). The retry loop handles backoff.
-            if (status == null) {
-                Log.w(TAG, "fetchSceneData: status check failed for $sceneKey — will retry")
-            } else {
-                Log.w(TAG, "fetchSceneData: audio not ready for $sceneKey (ready=${status.audio_ready}) — will retry")
-            }
-            throw Exception("Audio not ready for $sceneKey")
+        // Only a failed STATUS request is an error (transport — retryWithBackoff
+        // in playNext re-tries). Audio NOT ready (pending / failed / no
+        // placeholder file) is a placeholder scene: empty audio + the
+        // storyboard units on their server duration_ms (PlayerSceneFallback.kt).
+        // Nothing is cached for it, so ready audio that appears while the book
+        // is open is picked up on the next entry into the scene.
+        if (status == null) {
+            Log.w(TAG, "fetchSceneData: status check failed for $sceneKey — will retry")
+            throw Exception("Scene status unavailable for $sceneKey")
+        }
+        if (!status.audio_ready) {
+            Log.i(TAG, "fetchSceneData: audio not ready for $sceneKey — placeholder scene")
+            return@coroutineScope PreloadedScene(
+                byteArrayOf(), null, fetchIuSequence(chId, scId),
+                hasVideo = status.video_ready,
+                videoVersion = status.video_version
+            )
         }
 
         val audioDeferred = async {
