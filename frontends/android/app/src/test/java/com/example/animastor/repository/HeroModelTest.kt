@@ -296,4 +296,55 @@ class HeroModelTest {
         assertFalse(HeroModel.showChooseHint(ReferenceStatus.PINNED, listOf(heardFixture)))
         assertFalse(HeroModel.showChooseHint(ReferenceStatus.NONE, listOf(VoiceCandidate(status = "ready", pinned = true))))
     }
+    // ── Verdict of policy 3 (VOICE_REFERENCES.md §5.6). Same cases as web heroModel.test.ts.
+
+    private val reviewFixture = VoiceCandidate(
+        name = "c2.wav", status = "ready", source = "designed", verification = "passed", verdict = "review",
+        verdict_warnings = listOf("transcript_review", "head_review", "tail_review", "timing_unavailable", "something_new"),
+        verification_problems = emptyList(), transcript_cer = 0.0704, transcript_cer_max = 0.05,
+        head_check = VoiceEdgeCheck("review", 1.3, 0.9, listOf("э", "м")),
+        tail_check = VoiceEdgeCheck("review", 1.04, 0.64, emptyList()),
+    )
+
+    @Test fun `candidateLine - review is passed with its own key, approved as passed`() {
+        assertEquals(CandidateLine("hero_ref_cand_review", ""), HeroModel.candidateLine("ready", "passed", emptyList(), null, "review"))
+        assertEquals(CandidateLine("hero_ref_cand_passed", ""), HeroModel.candidateLine("ready", "passed", emptyList(), null, "approved"))
+        assertEquals(CandidateLine("hero_ref_cand_passed", ""), HeroModel.candidateLine("ready", "passed", emptyList(), null))
+        assertEquals(CandidateLine("hero_ref_cand_rejected", "tail_excess"), HeroModel.candidateLine("ready", "failed", listOf("tail_excess"), null, "retry_needed"))
+    }
+
+    @Test fun `isReviewCandidate - ready + passed + review, pinned like approved, no override`() {
+        assertTrue(HeroModel.isReviewCandidate("ready", "passed", "review"))
+        assertTrue(HeroModel.canPinCandidate(reviewFixture.status, reviewFixture.verification, reviewFixture.pinned))
+        assertFalse(canOverride(reviewFixture.copy(overridable = false)))
+        assertFalse(HeroModel.isReviewCandidate("ready", "passed", "approved"))
+        assertFalse(HeroModel.isReviewCandidate("pending", "passed", "review"))
+        assertFalse(HeroModel.isReviewCandidate("ready", "passed", null))
+    }
+
+    @Test fun `verdictNotes - review warnings with numbers, unknown codes skipped`() {
+        assertEquals(listOf(
+            HeroModel.VerdictNote("hero_ref_note_transcript", listOf("7.0", "5.0")),
+            HeroModel.VerdictNote("hero_ref_note_head_words", listOf("1.3", "э м")),
+            HeroModel.VerdictNote("hero_ref_note_tail", listOf("1.0")),
+            HeroModel.VerdictNote("hero_ref_note_timing", emptyList()),
+        ), HeroModel.verdictNotes(reviewFixture))
+    }
+
+    @Test fun `verdictNotes - retry_needed only the edge problems, approved none`() {
+        val retry = VoiceCandidate(verdict = "retry_needed", verification_problems = listOf("tail_excess", "format"), tail_check = VoiceEdgeCheck(raw_sec = 2.0, extra_words = listOf("Угу.")))
+        assertEquals(listOf(HeroModel.VerdictNote("hero_ref_note_tail_words", listOf("2.0", "Угу."))), HeroModel.verdictNotes(retry))
+        assertEquals(listOf(HeroModel.VerdictNote("hero_ref_note_head", listOf("?"))),
+            HeroModel.verdictNotes(VoiceCandidate(verdict = "retry_needed", verification_problems = listOf("head_excess"))))
+        assertEquals(emptyList<HeroModel.VerdictNote>(), HeroModel.verdictNotes(VoiceCandidate(verdict = "approved", verdict_warnings = listOf("tail_review"))))
+        assertEquals(emptyList<HeroModel.VerdictNote>(), HeroModel.verdictNotes(VoiceCandidate()))
+    }
+
+    @Test fun `secondsLabel - one decimal, question mark for junk`() {
+        assertEquals("0.3", HeroModel.secondsLabel(0.26))
+        assertEquals("1.0", HeroModel.secondsLabel(1.0))
+        assertEquals("?", HeroModel.secondsLabel(null))
+        assertEquals("?", HeroModel.secondsLabel(-1.0))
+        assertEquals("?", HeroModel.secondsLabel(Double.NaN))
+    }
 }

@@ -10,6 +10,7 @@ import com.example.animastor.repository.HeroRepository
 import com.example.animastor.repository.LookAssignment
 import com.example.animastor.repository.HeroSceneRef
 import com.example.animastor.repository.VoiceCandidate
+import com.example.animastor.repository.VoiceEdgeCheck
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -289,5 +290,65 @@ class HeroCardControllerTest {
         val c = controller()
         c.loadCandidates()
         assertTrue(c.listOverride)
+    }
+    // ── Verdict of policy 3 (VOICE_REFERENCES.md §5.6), web HeroesPanel.test.tsx — same texts.
+
+    private val ru = mapOf(
+        "hero_ref_review" to "Проверьте: %1\$s",
+        "hero_ref_note_transcript" to "текст расходится на %1\$s %% (без пометки — до %2\$s %%)",
+        "hero_ref_note_tail" to "после последнего слова %1\$s с тишины или шума",
+        "hero_ref_note_tail_words" to "после последнего слова лишнее «%2\$s», %1\$s с",
+    )
+    private val str: (String, List<String>) -> String = { key, args -> String.format(java.util.Locale.ROOT, ru.getValue(key), *args.toTypedArray()) }
+
+    @Test fun `verdict review - pin stays, yellow line with the reasons, heard text shown, no override`() {
+        val review = VoiceCandidate(
+            name = "c2.wav", status = "ready", source = "designed", verification = "passed", verdict = "review",
+            verdict_warnings = listOf("transcript_review", "tail_review"), verification_problems = emptyList(),
+            asr_transcript = "Вечер … звучала музыка.", transcript_cer = 0.0704, transcript_cer_max = 0.05,
+            tail_check = VoiceEdgeCheck("review", 1.04, 0.64, emptyList()),
+        )
+        val line = HeroCardLogic.verdictLine(review, str)!!
+        assertTrue(line.review)
+        assertEquals("Проверьте: текст расходится на 7.0 % (без пометки — до 5.0 %); после последнего слова 1.0 с тишины или шума", line.text)
+        assertTrue(HeroCardLogic.canPin(review, false))
+        assertFalse(HeroCardLogic.canOverride(review, false))
+        assertTrue(HeroCardLogic.showHeard(review))
+        // approved: nothing to say, no heard text
+        assertNull(HeroCardLogic.verdictLine(review.copy(verdict = "approved", verdict_warnings = emptyList()), str))
+        assertFalse(HeroCardLogic.showHeard(review.copy(verdict = "approved", verdict_warnings = emptyList())))
+        // an uploaded sample has no verdict line
+        assertNull(HeroCardLogic.verdictLine(review.copy(source = "uploaded"), str))
+    }
+
+    @Test fun `verdict retry_needed on the tail - no pin, no override, seconds and the extra words`() {
+        val retry = VoiceCandidate(
+            name = "c3.wav", status = "ready", source = "designed", verification = "failed", verdict = "retry_needed",
+            verification_problems = listOf("tail_excess"), overridable = false,
+            tail_check = VoiceEdgeCheck("retry_needed", 2.0, 1.6, listOf("Угу.")),
+        )
+        val line = HeroCardLogic.verdictLine(retry, str)!!
+        assertFalse(line.review)
+        assertEquals("после последнего слова лишнее «Угу.», 2.0 с", line.text)
+        assertFalse(HeroCardLogic.canPin(retry, false))
+        assertFalse(HeroCardLogic.canOverride(retry, false))
+    }
+
+    @Test fun `verdict fields are read from the list answer, a review candidate is pinned without override`() = runBlocking {
+        answer(body = """{"candidates":[{"name":"c2.wav","status":"ready","source":"designed","verification":"passed","verdict":"review",
+            "verdict_warnings":["head_review"],"head_check":{"status":"review","raw_sec":1.2,"excess_sec":0.8,"extra_words":["В"]},
+            "tail_check":{"status":"ok","raw_sec":0.4,"excess_sec":0,"extra_words":[]},"transcript_cer_review_max":0.08}],"pending":false}""")
+        val c = controller()
+        c.loadCandidates()
+        val got = c.candidates!!.single()
+        assertEquals("review", got.verdict)
+        assertEquals(listOf("head_review"), got.verdict_warnings)
+        assertEquals(VoiceEdgeCheck("review", 1.2, 0.8, listOf("В")), got.head_check)
+        assertEquals(0.08, got.transcript_cer_review_max!!, 1e-9)
+        server.takeRequest()
+        answer(body = """{"saved":true}""")
+        answer(body = """{"candidates":[],"pending":false}""")
+        c.pin(got, null)
+        assertEquals(JsonParser.parseString("""{"name":"c2.wav","locked":true}"""), JsonParser.parseString(server.takeRequest().body.readUtf8()))
     }
 }

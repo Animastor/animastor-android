@@ -635,11 +635,57 @@ object HeroModel {
     fun canDeleteCandidate(status: String?, pinned: Boolean?): Boolean = pinned != true && status != "pending"
 
     /** The state line of a candidate: a string key + details (problems / error). */
-    fun candidateLine(status: String?, verification: String?, problems: List<String>?, error: String?): CandidateLine = when {
+    fun candidateLine(status: String?, verification: String?, problems: List<String>?, error: String?, verdict: String? = null): CandidateLine = when {
         status == "pending" -> CandidateLine("hero_ref_cand_pending", "")
         status == "failed" -> CandidateLine("hero_ref_cand_failed", error ?: "")
-        verification == "passed" -> CandidateLine("hero_ref_cand_passed", "")
+        verification == "passed" -> CandidateLine(if (verdict == "review") "hero_ref_cand_review" else "hero_ref_cand_passed", "")
         else -> CandidateLine("hero_ref_cand_rejected", (problems ?: emptyList()).joinToString(", "))
+    }
+
+    /**
+     * «Проверьте»: a ready candidate the server let through with a review verdict (§5.6) — pinned
+     * like a passed one, the card marks it yellow with the reasons (web isReviewCandidate).
+     */
+    fun isReviewCandidate(status: String?, verification: String?, verdict: String?): Boolean =
+        status == "ready" && verification == "passed" && verdict == "review"
+
+    data class VerdictNote(val key: String, val args: List<String>)
+
+    /** Seconds with one decimal ("1.2"), or "?" (web secondsLabel). */
+    fun secondsLabel(v: Double?): String {
+        if (v == null || !v.isFinite() || v < 0) return "?"
+        return String.format(java.util.Locale.ROOT, "%.1f", v)
+    }
+
+    private fun edgeNote(side: String, e: VoiceEdgeCheck?): VerdictNote {
+        val words = (e?.extra_words ?: emptyList()).filter { it.isNotBlank() }
+        val sec = secondsLabel(e?.raw_sec)
+        return if (words.isNotEmpty()) VerdictNote("hero_ref_note_${side}_words", listOf(sec, words.joinToString(" ")))
+        else VerdictNote("hero_ref_note_$side", listOf(sec))
+    }
+
+    /**
+     * The reasons of a verdict (web verdictNotes): review → its warnings («проверьте: …»);
+     * retry_needed → the edge problems (head_excess / tail_excess) with seconds. Unknown codes skipped.
+     */
+    fun verdictNotes(c: VoiceCandidate): List<VerdictNote> {
+        val codes = when (c.verdict) {
+            "review" -> c.verdict_warnings ?: emptyList()
+            "retry_needed" -> c.verification_problems ?: emptyList()
+            else -> emptyList()
+        }
+        val out = mutableListOf<VerdictNote>()
+        for (code in codes) when (code) {
+            "transcript_review" -> {
+                val cer = cerPercent(c.transcript_cer)
+                val max = cerPercent(c.transcript_cer_max)
+                if (cer != null && max != null) out += VerdictNote("hero_ref_note_transcript", listOf(cer, max))
+            }
+            "head_review", "head_excess" -> out += edgeNote("head", c.head_check)
+            "tail_review", "tail_excess" -> out += edgeNote("tail", c.tail_check)
+            "timing_unavailable" -> out += VerdictNote("hero_ref_note_timing", emptyList())
+        }
+        return out
     }
 
     // ── Unsupported book version (VBOOK_FORMAT_V4.md §9) ─────────────────
