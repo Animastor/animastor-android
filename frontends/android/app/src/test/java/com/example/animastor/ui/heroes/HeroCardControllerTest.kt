@@ -231,4 +231,63 @@ class HeroCardControllerTest {
         assertEquals("mine", c.draft.manner)
         assertEquals(HeroModel.draftFromHero(HeroFixtures.yura).name, c.draft.name)
     }
+
+    // ── «Использовать всё равно», recognised text, choose hint (VOICE_REFERENCES.md §5.4; web HeroesPanel.test.tsx) ──
+
+    private val failedHeard = VoiceCandidate(
+        name = "c3.wav", status = "ready", source = "designed", verification = "failed",
+        verification_problems = listOf("transcript_mismatch"), overridable = true, pinned = false,
+        asr_transcript = "В вечер опускался … не громкая музыка.", transcript_cer = 0.0211, transcript_cer_max = 0.05,
+        transcript_diff = listOf(
+            com.example.animastor.repository.TranscriptSegment("insert", "В"),
+            com.example.animastor.repository.TranscriptSegment("equal", "вечер опускался"),
+            com.example.animastor.repository.TranscriptSegment("insert", "не громкая"),
+            com.example.animastor.repository.TranscriptSegment("delete", "негромкая"),
+            com.example.animastor.repository.TranscriptSegment("equal", "музыка."),
+        ),
+    )
+
+    @Test fun `override - the explicit flag only from pinOverride, a plain pin never sends it`() = runBlocking {
+        answer(); answer(); answer()
+        val c = controller(HeroFixtures.shopWomen)
+        c.pinOverride(failedHeard)
+        assertEquals(JsonParser.parseString("""{"name":"c3.wav","locked":true,"override":true}"""), JsonParser.parseString(server.takeRequest().body.readUtf8()))
+        c.pin(failedHeard.copy(verification = "passed"), null)
+        assertEquals(JsonParser.parseString("""{"name":"c3.wav","locked":true}"""), JsonParser.parseString(server.takeRequest().body.readUtf8()))
+    }
+
+    @Test fun `override - offered only where the server allows it and without a pinned reference`() {
+        assertTrue(HeroCardLogic.canOverride(failedHeard, pinnedRef = false))
+        assertFalse(HeroCardLogic.canOverride(failedHeard, pinnedRef = true))
+        assertFalse(HeroCardLogic.canOverride(failedHeard.copy(overridable = false, verification_problems = listOf("too_short")), false))
+        assertFalse(HeroCardLogic.canPin(failedHeard, false))
+    }
+
+    @Test fun `recognised text - extra words marked, missing struck out, plain text without a diff`() {
+        assertTrue(HeroCardLogic.showHeard(failedHeard))
+        assertFalse(HeroCardLogic.showHeard(failedHeard.copy(verification = "passed")))
+        assertFalse(HeroCardLogic.showHeard(failedHeard.copy(source = "uploaded")))
+        val h = HeroCardLogic.heardText("Распознано:", failedHeard)
+        assertEquals("Распознано: В вечер опускался не громкая негромкая музыка.", h.text)
+        assertEquals(listOf("insert:В", "insert:не громкая", "delete:негромкая"), h.marks.map { "${it.op}:${h.text.substring(it.start, it.end)}" })
+        val plain = HeroCardLogic.heardText("Распознано:", failedHeard.copy(transcript_diff = null, asr_transcript = "Коротко."))
+        assertEquals("Распознано: Коротко.", plain.text)
+        assertTrue(plain.marks.isEmpty())
+        assertTrue(HeroCardLogic.showHeard(failedHeard.copy(transcript_diff = null, asr_transcript = "Коротко.")))
+    }
+
+    @Test fun `choose hint without a reference, override badge for a reference pinned past the check`() = runBlocking {
+        val shop = HeroFixtures.shopWomen
+        assertTrue(HeroCardLogic.voiceBlock(shop, listOf(failedHeard.copy(verification = "passed")), false, false, false, false).chooseHint)
+        assertFalse(HeroCardLogic.voiceBlock(shop, emptyList(), false, false, false, false).chooseHint)
+        assertFalse(HeroCardLogic.voiceBlock(HeroFixtures.yura, listOf(failedHeard), false, false, false, false).chooseHint)
+        assertFalse(HeroCardLogic.voiceBlock(HeroFixtures.yura, emptyList(), false, false, false, false).overridden)
+        assertTrue(HeroCardLogic.voiceBlock(HeroFixtures.yura, emptyList(), false, false, false, false, listOverride = true).overridden)
+        assertFalse(HeroCardLogic.voiceBlock(shop, emptyList(), false, false, false, false, listOverride = true).overridden)
+        // the list answer carries it
+        answer(body = """{"candidates":[],"pending":false,"reference_verification_override":true}""")
+        val c = controller()
+        c.loadCandidates()
+        assertTrue(c.listOverride)
+    }
 }

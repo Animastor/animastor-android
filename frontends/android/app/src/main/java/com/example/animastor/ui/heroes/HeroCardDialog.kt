@@ -213,14 +213,16 @@ class HeroCardDialog(
         val hero = controller.hero
         if (hero.voice == null) return
         val timbreDirty = controller.draft.timbre != (hero.voice.timbre ?: "")
-        val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty)
+        val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty, controller.listOverride)
         val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(4)) }
         head.addView(label(ctx, ctx.heroStr("hero_section_reference"), 14f, bold = true).apply { setPadding(0, 0, ctx.dp(8), 0) })
         head.addView(chip(ctx, ctx.heroStr(vb.status.key), on = vb.pinned))
         hero.voice.reference?.verification?.let { head.addView(chip(ctx, ctx.heroStr("hero_ref_verification", it))) }
+        if (vb.overridden) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")).apply { tag = "hero-ref-override-badge" })
         if (vb.outdated) head.addView(chip(ctx, ctx.heroStr("hero_ref_outdated"), on = true).apply { tag = "hero-ref-outdated" })
         voiceBox.addView(head)
         if (vb.outdated) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_outdated_hint")))
+        if (!controller.unavailable && vb.chooseHint) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_choose_hint")).apply { tag = "hero-ref-choose-hint" })
 
         hero.voice.reference?.let { ref ->
             if (vb.status == HeroModel.ReferenceStatus.MISSING || vb.status == HeroModel.ReferenceStatus.MISMATCH) {
@@ -267,6 +269,7 @@ class HeroCardDialog(
         box.addView(hint(ctx, listOfNotNull(c.name, c.source, state, duration).joinToString(" · ")))
         val uploaded = c.source == "uploaded"
         if (!c.ref_text.isNullOrEmpty() && !uploaded) box.addView(label(ctx, "«${c.ref_text}»", 13f))
+        if (HeroCardLogic.showHeard(c)) heardViews(c).forEach { box.addView(it) }
         if (uploaded && c.status == "ready") {
             box.addView(field(ctx, ctx.heroStr("hero_ref_text"), refTexts[c.name] ?: c.ref_text ?: "") { refTexts[c.name] = it })
         }
@@ -275,11 +278,52 @@ class HeroCardDialog(
         if (HeroCardLogic.canPin(c, pinnedRef)) actions.addView(button(ctx, "✓ " + ctx.heroStr("hero_ref_pin")) {
             launchAction { controller.pin(c, refTexts[c.name]) }
         }.apply { isEnabled = !controller.busy })
+        if (HeroCardLogic.canOverride(c, pinnedRef)) actions.addView(button(ctx, ctx.heroStr("hero_ref_override")) {
+            confirmOverride(c)
+        }.apply { isEnabled = !controller.busy; tag = "hero-ref-override" })
         if (HeroCardLogic.canDelete(c)) actions.addView(textButton(ctx, ctx.heroStr("hero_ref_delete_candidate"), danger = true) {
             launchAction { controller.deleteCandidate(c) }
         }.apply { isEnabled = !controller.busy })
         box.addView(actions)
         return box
+    }
+
+    /**
+     * What Whisper heard with the differences marked (web HeardText): an extra word highlighted,
+     * a missing one struck out, plus the CER against the threshold.
+     */
+    private fun heardViews(c: VoiceCandidate): List<View> {
+        val heard = HeroCardLogic.heardText(ctx.heroStr("hero_ref_heard"), c)
+        val span = android.text.SpannableString(heard.text)
+        val typed = android.util.TypedValue()
+        ctx.theme.resolveAttribute(com.google.android.material.R.attr.colorErrorContainer, typed, true)
+        val markBg = typed.data
+        ctx.theme.resolveAttribute(com.google.android.material.R.attr.colorOnErrorContainer, typed, true)
+        val markFg = typed.data
+        for (m in heard.marks) {
+            if (m.op == "insert") {
+                span.setSpan(android.text.style.BackgroundColorSpan(markBg), m.start, m.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                span.setSpan(android.text.style.ForegroundColorSpan(markFg), m.start, m.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else {
+                span.setSpan(android.text.style.StrikethroughSpan(), m.start, m.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        val views = mutableListOf<View>(label(ctx, "", 13f).apply { text = span; tag = "hero-ref-heard" })
+        val cer = HeroModel.cerPercent(c.transcript_cer)
+        val max = HeroModel.cerPercent(c.transcript_cer_max)
+        if (cer != null && max != null) views += hint(ctx, ctx.heroStr("hero_ref_cer", cer, max))
+        return views
+    }
+
+    /** «Использовать всё равно» → a confirmation; only «Использовать всё равно» in it pins with override. */
+    private fun confirmOverride(c: VoiceCandidate) {
+        val heard = HeroCardLogic.heardText(ctx.heroStr("hero_ref_heard"), c).text
+        AlertDialog.Builder(ctx)
+            .setTitle(ctx.heroStr("hero_ref_override_title"))
+            .setMessage(ctx.heroStr("hero_ref_override_confirm") + "\n\n" + heard)
+            .setNegativeButton(ctx.heroStr("hero_cancel"), null)
+            .setPositiveButton(ctx.heroStr("hero_ref_override")) { _, _ -> launchAction { controller.pinOverride(c) } }
+            .show()
     }
 
     /** While a design / upload command runs, re-read the list every 3 s (only the list — nothing is started). */

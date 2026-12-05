@@ -942,7 +942,16 @@
     <string name="hero_ref_verification">проверка: %1$s</string>
     <string name="hero_ref_design">Создать кандидатов</string>
     <string name="hero_ref_upload">Загрузить свой</string>
-    <string name="hero_ref_pin">Закрепить</string>
+    <string name="hero_ref_pin">Сделать референсом</string>
+    <string name="hero_ref_choose_hint">Референса пока нет. Прослушайте кандидатов и нажмите «Сделать референсом» у подходящего.</string>
+    <string name="hero_ref_heard">Распознано:</string>
+    <string name="hero_ref_cer">расхождение %1$s %% при пороге %2$s %%</string>
+    <string name="hero_ref_diff_extra">есть в распознанном, нет во фразе</string>
+    <string name="hero_ref_diff_missing">есть во фразе, не распознано</string>
+    <string name="hero_ref_override">Использовать всё равно</string>
+    <string name="hero_ref_override_title">Использовать кандидата без проверки?</string>
+    <string name="hero_ref_override_confirm">Автоматическая проверка не пройдена: распознанный текст расходится с фразой. Если вы прослушали запись и фраза произнесена верно, этот голос можно сделать референсом — книга будет озвучиваться им.</string>
+    <string name="hero_ref_override_done">подтверждён вручную</string>
     <string name="hero_ref_unpin">Открепить</string>
     <string name="hero_ref_text">текст в загружаемой записи</string>
     <string name="hero_ref_no_candidates">Кандидатов нет.</string>

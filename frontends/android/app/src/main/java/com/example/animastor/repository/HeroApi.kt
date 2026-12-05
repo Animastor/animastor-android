@@ -143,7 +143,22 @@ data class VoiceCandidate(
     val duration_ms: Long? = null,
     val pinned: Boolean? = null,
     val error: String? = null,
+    /** What Whisper heard (VOICE_REFERENCES.md §5.2). */
+    val asr_transcript: String? = null,
+    /** Character error rate after normalisation and the threshold of the policy. */
+    val transcript_cer: Double? = null,
+    val transcript_cer_max: Double? = null,
+    val comparison_policy_version: Int? = null,
+    /** Word diff of the recognised text against the phrase. */
+    val transcript_diff: List<TranscriptSegment>? = null,
+    /** The server accepts POST /reference {override: true} for it («Использовать всё равно»). */
+    val overridable: Boolean? = null,
+    /** Pinned by a person past a failed check. */
+    val verification_override: Boolean? = null,
 )
+
+/** One segment of transcript_diff: op equal | insert (heard, not in the phrase) | delete (in the phrase, not heard). */
+data class TranscriptSegment(val op: String? = null, val text: String? = null)
 
 data class VoiceCandidatesResponse(
     val candidates: List<VoiceCandidate>? = null,
@@ -152,6 +167,8 @@ data class VoiceCandidatesResponse(
     val reference_status: String? = null,
     /** The pinned reference was made from another timbre (designed only). */
     val reference_outdated: Boolean? = null,
+    /** The pinned reference was accepted by a person past a failed check. */
+    val reference_verification_override: Boolean? = null,
 )
 
 /** 200 of a hero / look mutation — the scenes whose image / video became stale. */
@@ -294,10 +311,15 @@ class HeroRepository(private val api: HeroApi) {
     suspend fun deleteVoiceCandidate(bookId: String, heroId: String, name: String): JsonObject =
         call { api.deleteVoiceCandidate(bookId, heroId, name) }
 
-    /** Pin as voice.reference with locked: true; `refText` — a corrected text of an uploaded sample. */
-    suspend fun pinVoiceReference(bookId: String, heroId: String, name: String, refText: String? = null): JsonObject {
+    /**
+     * Pin as voice.reference with locked: true; `refText` — a corrected text of an uploaded sample;
+     * `override` — «Использовать всё равно» for a candidate that failed the transcript check
+     * (sent only when true; without it the server answers 409 candidate_not_verified).
+     */
+    suspend fun pinVoiceReference(bookId: String, heroId: String, name: String, refText: String? = null, override: Boolean = false): JsonObject {
         val payload = linkedMapOf<String, Any?>("name" to name, "locked" to true)
         if (refText != null) payload["ref_text"] = refText
+        if (override) payload["override"] = true
         return call { api.pinVoiceReference(bookId, heroId, body(payload)) }
     }
 

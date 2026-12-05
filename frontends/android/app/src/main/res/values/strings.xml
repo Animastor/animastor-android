@@ -982,7 +982,16 @@
     <string name="hero_ref_verification">check: %1$s</string>
     <string name="hero_ref_design">Create candidates</string>
     <string name="hero_ref_upload">Upload your own</string>
-    <string name="hero_ref_pin">Pin</string>
+    <string name="hero_ref_pin">Use as reference</string>
+    <string name="hero_ref_choose_hint">No reference yet. Listen to the candidates and press «Use as reference» on the one that fits.</string>
+    <string name="hero_ref_heard">Recognised:</string>
+    <string name="hero_ref_cer">difference %1$s %% with a limit of %2$s %%</string>
+    <string name="hero_ref_diff_extra">recognised, but not in the phrase</string>
+    <string name="hero_ref_diff_missing">in the phrase, but not recognised</string>
+    <string name="hero_ref_override">Use anyway</string>
+    <string name="hero_ref_override_title">Use the candidate without the check?</string>
+    <string name="hero_ref_override_confirm">The automatic check failed: the recognised text differs from the phrase. If you have listened to the recording and the phrase is spoken correctly, this voice can become the reference — the book will be voiced with it.</string>
+    <string name="hero_ref_override_done">confirmed by you</string>
     <string name="hero_ref_unpin">Unpin</string>
     <string name="hero_ref_text">text spoken in the uploaded recording</string>
     <string name="hero_ref_no_candidates">No candidates.</string>
