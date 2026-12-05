@@ -37,6 +37,8 @@ data class VoiceReference(
     val seed: Long? = null,
     val verification: String? = null,
     val locked: Boolean? = null,
+    /** The automatic check failed and a person pinned it (vbook-runtime ≥ 0.8.1 keeps it in the hero file). */
+    val verification_override: Boolean? = null,
 )
 
 data class HeroVoice(
@@ -601,6 +603,33 @@ object HeroModel {
     /** Pin only a ready candidate whose automatic check passed (else 409 candidate_not_verified). */
     fun canPinCandidate(status: String?, verification: String?, pinned: Boolean?): Boolean =
         pinned != true && status == "ready" && verification == "passed"
+
+    /**
+     * «Использовать всё равно»: a ready candidate that failed only on the transcript check — the
+     * server says so (`overridable`); pinned with override: true after a confirmation (§5.4).
+     */
+    fun canOverrideCandidate(status: String?, verification: String?, pinned: Boolean?, overridable: Boolean?): Boolean =
+        pinned != true && status == "ready" && verification != "passed" && overridable == true
+
+    data class Segment(val op: String, val text: String)
+
+    /** The server's word diff (`transcript_diff`) — only well-formed segments (web transcriptSegments). */
+    fun transcriptSegments(diff: List<TranscriptSegment>?): List<Segment> =
+        (diff ?: emptyList()).mapNotNull { d ->
+            val op = d.op
+            val text = d.text
+            if ((op == "equal" || op == "insert" || op == "delete") && !text.isNullOrEmpty()) Segment(op, text) else null
+        }
+
+    /** CER as a percentage with one decimal ("2.1"), or null (web cerPercent). */
+    fun cerPercent(cer: Double?): String? {
+        if (cer == null || !cer.isFinite() || cer < 0) return null
+        return String.format(java.util.Locale.ROOT, "%.1f", Math.round(cer * 1000) / 10.0)
+    }
+
+    /** The hint of «Референс голоса: нет»: no reference and a ready candidate to listen to (web showChooseHint). */
+    fun showChooseHint(status: ReferenceStatus, candidates: List<VoiceCandidate>?): Boolean =
+        status == ReferenceStatus.NONE && (candidates ?: emptyList()).any { it.pinned != true && it.status == "ready" }
 
     /** A candidate may be deleted unless it is pinned or still being made. */
     fun canDeleteCandidate(status: String?, pinned: Boolean?): Boolean = pinned != true && status != "pending"

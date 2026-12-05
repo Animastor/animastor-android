@@ -83,6 +83,10 @@ object HeroCardLogic {
         /** hero_ref_need_timbre / hero_ref_save_first / hero_ref_pinned_hint — or null. */
         val hint: String?,
         val showNoCandidates: Boolean,
+        /** «Референса пока нет. Прослушайте кандидатов и нажмите «Сделать референсом»…» (web showChooseHint). */
+        val chooseHint: Boolean = false,
+        /** The pinned reference was accepted by a person past a failed check — «подтверждён вручную». */
+        val overridden: Boolean = false,
     )
 
     fun voiceBlock(
@@ -92,6 +96,7 @@ object HeroCardLogic {
         listOutdated: Boolean,
         busy: Boolean,
         timbreDirty: Boolean,
+        listOverride: Boolean = false,
     ): VoiceBlock {
         val status = HeroModel.referenceStatus(hero.voice)
         val pinned = status == HeroModel.ReferenceStatus.PINNED
@@ -112,7 +117,40 @@ object HeroCardLogic {
                 else -> null
             },
             showNoCandidates = candidates != null && others.isEmpty() && !pending,
+            chooseHint = HeroModel.showChooseHint(status, candidates),
+            overridden = pinned && (hero.voice?.reference?.verification_override == true || listOverride),
         )
+    }
+
+    /** «Использовать всё равно» is offered only without a pinned reference and where the server allows it. */
+    fun canOverride(c: VoiceCandidate, pinnedRef: Boolean): Boolean =
+        !pinnedRef && HeroModel.canOverrideCandidate(c.status, c.verification, c.pinned, c.overridable)
+
+    /** Should the recognised text be shown (a ready designed candidate that did not pass)? */
+    fun showHeard(c: VoiceCandidate): Boolean =
+        c.status == "ready" && c.verification != "passed" && c.source != "uploaded" &&
+            (HeroModel.transcriptSegments(c.transcript_diff).isNotEmpty() || !c.asr_transcript.isNullOrEmpty())
+
+    /** A marked range of the recognised text: op insert (highlighted) | delete (struck out). */
+    data class Mark(val op: String, val start: Int, val end: Int)
+    data class Heard(val text: String, val marks: List<Mark>)
+
+    /**
+     * The recognised line «<label> <segments joined by spaces>» with the ranges to mark
+     * (web HeardText); plain recognised text when there is no diff.
+     */
+    fun heardText(label: String, c: VoiceCandidate): Heard {
+        val sb = StringBuilder(label).append(' ')
+        val marks = mutableListOf<Mark>()
+        val segs = HeroModel.transcriptSegments(c.transcript_diff)
+        if (segs.isEmpty()) return Heard(sb.append(c.asr_transcript ?: "").toString(), emptyList())
+        segs.forEachIndexed { i, sg ->
+            if (i > 0) sb.append(' ')
+            val start = sb.length
+            sb.append(sg.text)
+            if (sg.op != "equal") marks += Mark(sg.op, start, sb.length)
+        }
+        return Heard(sb.toString(), marks)
     }
 
     fun canPin(c: VoiceCandidate, pinnedRef: Boolean): Boolean = !pinnedRef && HeroModel.canPinCandidate(c.status, c.verification, c.pinned)
@@ -161,6 +199,8 @@ class HeroCardController(
         private set
     var listOutdated = false
         private set
+    var listOverride = false
+        private set
     var unavailable = false
         private set
 
@@ -184,6 +224,7 @@ class HeroCardController(
             candidates = res.candidates ?: emptyList()
             pending = res.pending == true
             listOutdated = res.reference_outdated == true
+            listOverride = res.reference_verification_override == true
             unavailable = false
         } catch (e: Exception) {
             if (HeroCardLogic.isUnavailable(e)) { unavailable = true; candidates = emptyList() } else error = HeroCardLogic.errorText(e)
@@ -228,6 +269,10 @@ class HeroCardController(
 
     suspend fun pin(c: VoiceCandidate, editedRefText: String?): Boolean =
         act { repo.pinVoiceReference(bookId, hero.id, c.name, if (c.source == "uploaded") editedRefText else null) }
+
+    /** «Использовать всё равно» — only after the confirmation of the dialog; the explicit override flag. */
+    suspend fun pinOverride(c: VoiceCandidate): Boolean =
+        act { repo.pinVoiceReference(bookId, hero.id, c.name, null, override = true) }
 
     suspend fun unpin(): Boolean = act { repo.clearVoiceReference(bookId, hero.id) }
 

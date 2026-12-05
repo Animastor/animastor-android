@@ -242,4 +242,58 @@ class HeroModelTest {
         )))
         assertEquals(DirtySummary(0, emptyList()), HeroModel.dirtySummary(null))
     }
+
+    // ── «Использовать всё равно», recognised text, choose hint (VOICE_REFERENCES.md §5.4) ──
+    // Same fixture as web heroModel.test.ts HEARD_FIXTURE: narrator candidate cmxad53h70c08a02 of 05.12.
+
+    private val heardFixture = VoiceCandidate(
+        name = "cmxad53h70c08a02.wav", status = "ready", source = "designed", verification = "failed",
+        verification_problems = listOf("transcript_mismatch"), overridable = true, pinned = false,
+        transcript_cer = 0.0211, transcript_cer_max = 0.05,
+        transcript_diff = listOf(
+            TranscriptSegment("insert", "В"),
+            TranscriptSegment("equal", "вечер опускался на город медленно и тихо, в окнах зажигался теплый свет, по мостовой шли редкие прохожие, а где-то вдали звучала"),
+            TranscriptSegment("insert", "не громкая"), TranscriptSegment("delete", "негромкая"), TranscriptSegment("equal", "музыка."),
+        ),
+    )
+
+    private fun canOverride(c: VoiceCandidate) = HeroModel.canOverrideCandidate(c.status, c.verification, c.pinned, c.overridable)
+
+    @Test fun `canOverrideCandidate - only what the server marks overridable, ready, not passed, not pinned`() {
+        assertTrue(canOverride(heardFixture))
+        assertFalse(canOverride(heardFixture.copy(overridable = false)))
+        assertFalse(canOverride(heardFixture.copy(overridable = null)))
+        assertFalse(canOverride(heardFixture.copy(verification = "passed")))
+        assertFalse(canOverride(heardFixture.copy(status = "pending")))
+        assertFalse(canOverride(heardFixture.copy(pinned = true)))
+        assertFalse(HeroModel.canPinCandidate(heardFixture.status, heardFixture.verification, heardFixture.pinned))
+    }
+
+    @Test fun `transcriptSegments keeps well-formed segments only`() {
+        assertEquals(listOf("insert", "equal", "insert", "delete", "equal"), HeroModel.transcriptSegments(heardFixture.transcript_diff).map { it.op })
+        assertEquals(
+            listOf(HeroModel.Segment("delete", "y")),
+            HeroModel.transcriptSegments(listOf(TranscriptSegment("replace", "x"), TranscriptSegment("equal", ""), TranscriptSegment("equal", null), TranscriptSegment(null, "x"), TranscriptSegment("delete", "y"))),
+        )
+        assertEquals(emptyList<HeroModel.Segment>(), HeroModel.transcriptSegments(null))
+    }
+
+    @Test fun `cerPercent - one decimal, null for junk`() {
+        assertEquals("2.1", HeroModel.cerPercent(0.0211))
+        assertEquals("5.0", HeroModel.cerPercent(0.05))
+        assertEquals("0.7", HeroModel.cerPercent(0.007))
+        assertEquals("0.0", HeroModel.cerPercent(0.0))
+        assertNull(HeroModel.cerPercent(null))
+        assertNull(HeroModel.cerPercent(-1.0))
+        assertNull(HeroModel.cerPercent(Double.NaN))
+    }
+
+    @Test fun `showChooseHint - no reference and a ready candidate to listen to`() {
+        assertTrue(HeroModel.showChooseHint(ReferenceStatus.NONE, listOf(heardFixture)))
+        assertFalse(HeroModel.showChooseHint(ReferenceStatus.NONE, listOf(VoiceCandidate(status = "pending"))))
+        assertFalse(HeroModel.showChooseHint(ReferenceStatus.NONE, emptyList()))
+        assertFalse(HeroModel.showChooseHint(ReferenceStatus.NONE, null))
+        assertFalse(HeroModel.showChooseHint(ReferenceStatus.PINNED, listOf(heardFixture)))
+        assertFalse(HeroModel.showChooseHint(ReferenceStatus.NONE, listOf(VoiceCandidate(status = "ready", pinned = true))))
+    }
 }

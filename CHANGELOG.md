@@ -3,6 +3,16 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.3.10 (23) — 2026-12-05 — референс голоса: распознанный текст, «Использовать всё равно» (ветка `feat/voice-ref-cer-override`)
+
+- Паритет с web (`HeroCard.tsx` `VoiceReferenceBlock`): у непрошедшего кандидата — «Распознано: …»
+  (лишнее — выделено, недостающее — зачёркнуто, `transcript_diff`) и «расхождение N % при пороге M %»;
+  «Использовать всё равно» (только при `overridable`) → AlertDialog → `POST /voice/reference {override: true}`
+  (`HeroCardController.pinOverride`); бейдж «подтверждён вручную» (`reference_verification_override`).
+- «Закрепить» → «Сделать референсом»; подсказка в блоке без референса (`HeroModel.showChooseHint`).
+- Хелперы `HeroModel.canOverrideCandidate / transcriptSegments / cerPercent / showChooseHint`,
+  `HeroCardLogic.canOverride / showHeard / heardText` — JVM-тесты на фикстурах web.
+
 ## 0.3.8 (21) — 2026-11-28 — удалена legacy-оркестрация (ветка `chore/remove-legacy-orchestration`)
 
 - Убран индикатор «книга изменена» на экране Редактора (решение владельца 28.11): `GenerateViewModel.dirtySummary`,
