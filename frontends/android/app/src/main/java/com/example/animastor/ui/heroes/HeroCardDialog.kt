@@ -93,7 +93,7 @@ class HeroCardDialog(
         render()
         dialog.show()
         // Opening the card only READS the candidate list (HERO_CARD.md §6).
-        scope.launch { controller.loadCandidates(); renderVoice(); renderMessages(); maybePoll() }
+        scope.launch { controller.loadCandidates(); controller.loadAffected(); renderVoice(); renderMessages(); maybePoll() }
     }
 
     fun dismiss() { if (dialog.isShowing) dialog.dismiss() }
@@ -104,7 +104,7 @@ class HeroCardDialog(
         val revChanged = fresh.rev != controller.hero.rev
         controller.updateHero(fresh)
         render()
-        if (revChanged) scope.launch { controller.loadCandidates(); renderVoice(); maybePoll() }
+        if (revChanged) scope.launch { controller.loadCandidates(); controller.loadAffected(); renderVoice(); maybePoll() }
     }
 
     // ── Rendering ────────────────────────────────────────────────────────
@@ -213,14 +213,31 @@ class HeroCardDialog(
         val hero = controller.hero
         if (hero.voice == null) return
         val timbreDirty = controller.draft.timbre != (hero.voice.timbre ?: "")
-        val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty, controller.listOverride)
+        val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty, controller.listOverride,
+            controller.listOrigin, controller.listVerdict, controller.listBroken)
         val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(4)) }
         head.addView(label(ctx, ctx.heroStr("hero_section_reference"), 14f, bold = true).apply { setPadding(0, 0, ctx.dp(8), 0) })
         head.addView(chip(ctx, ctx.heroStr(vb.status.key), on = vb.pinned))
         hero.voice.reference?.verification?.let { head.addView(chip(ctx, ctx.heroStr("hero_ref_verification", it))) }
         if (vb.overridden) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")).apply { tag = "hero-ref-override-badge" })
         if (vb.outdated) head.addView(chip(ctx, ctx.heroStr("hero_ref_outdated"), on = true).apply { tag = "hero-ref-outdated" })
+        if (vb.auto) head.addView(chip(ctx, ctx.heroStr("hero_ref_auto")).apply { tag = "hero-ref-auto" })
+        if (vb.listen) head.addView(chip(ctx, ctx.heroStr("hero_ref_listen"), on = true).apply { tag = "hero-ref-listen" })
         voiceBox.addView(head)
+        if (vb.listen) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_listen_hint")))
+        // AUTO_VOICE_REFERENCE.md: «Создать заново» — a broken reference (В6), or no reference (reset after auto_exhausted, В8)
+        if (vb.broken || hero.voice.reference == null) {
+            voiceBox.addView(textButton(ctx, ctx.heroStr("hero_ref_recreate"), danger = vb.broken) { launchAction { controller.resetAuto() } }
+                .apply { isEnabled = !controller.busy; tag = "hero-ref-recreate" })
+        }
+        if (controller.resetDone) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_recreate_done")).apply { tag = "hero-ref-reset-done" })
+        controller.affected?.let { a ->
+            voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_affected", a.count)))
+            voiceBox.addView(button(ctx, ctx.heroStr("hero_ref_regenerate", a.count)) {
+                val action = HeroCardLogic.clickAction("hero_card.voice_regenerate")
+                launchAction { controller.regenerateAffected(action) }
+            }.apply { isEnabled = !controller.busy; tag = "hero-ref-regenerate" })
+        }
         if (vb.outdated) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_outdated_hint")))
         if (!controller.unavailable && vb.chooseHint) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_choose_hint")).apply { tag = "hero-ref-choose-hint" })
 
@@ -230,7 +247,7 @@ class HeroCardDialog(
             } else ref.file?.let { f -> voiceBox.addView(textButton(ctx, "▶ " + ctx.heroStr("hero_voice_play")) { play(refFileName(f)) }) }
             ref.ref_text?.let { voiceBox.addView(label(ctx, "«$it»", 13f)) }
             voiceBox.addView(hint(ctx, listOfNotNull(ref.source, ref.model, ref.seed?.let { "seed $it" }, ref.file?.let(::refFileName)).joinToString(" · ")))
-            voiceBox.addView(textButton(ctx, ctx.heroStr("hero_ref_unpin"), danger = true) { launchAction { controller.unpin() } }.apply { isEnabled = !controller.busy })
+            voiceBox.addView(textButton(ctx, ctx.heroStr(if (vb.auto) "hero_ref_replace" else "hero_ref_unpin"), danger = true) { launchAction { controller.unpin() } }.apply { isEnabled = !controller.busy })
         }
 
         if (controller.unavailable) { voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_unavailable"))); return }
@@ -266,7 +283,8 @@ class HeroCardDialog(
         val line = HeroModel.candidateLine(c.status, c.verification, c.verification_problems, c.error, c.verdict)
         val state = ctx.heroStr(line.key) + if (line.detail.isNotEmpty()) ": ${line.detail}" else ""
         val duration = c.duration_ms?.let { String.format(java.util.Locale.ROOT, "%.1f s", it / 1000.0) }
-        box.addView(hint(ctx, listOfNotNull(c.name, c.source, state, duration).joinToString(" · ")))
+        val src = HeroCardLogic.autoCandidateKey(c)?.let { (s, n) -> ctx.heroStr("hero_ref_cand_auto", s, n) } ?: c.source
+        box.addView(hint(ctx, listOfNotNull(c.name, src, state, duration).joinToString(" · ")))
         val uploaded = c.source == "uploaded"
         if (!c.ref_text.isNullOrEmpty() && !uploaded) box.addView(label(ctx, "«${c.ref_text}»", 13f))
         HeroCardLogic.verdictLine(c) { key, args -> ctx.heroStr(key, *args.toTypedArray()) }?.let { v ->

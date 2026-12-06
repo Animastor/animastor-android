@@ -105,6 +105,16 @@ data class GenCommand(
     val labels: GenLabels? = null,
     val by_layer: Map<String, GenLayerProgress> = emptyMap(),
     val scenes: List<GenSceneProgress> = emptyList(),
+    /** skip reason → scene ids (ORCHESTRATION_V2 §9) */
+    val skipped: Map<String, List<String>>? = null,
+    /** AUTO_VOICE_REFERENCE.md: voices this audio command makes first (name null = narrator) */
+    val voices_preparing: List<GenVoicePreparing>? = null,
+)
+
+data class GenVoicePreparing(
+    val hero_id: String = "",
+    val name: String? = null,
+    val status: String? = null,
 )
 
 data class GenProgress(
@@ -197,8 +207,27 @@ object GenerateApiV2 {
             error_class = if (failed) "gen_v2" else null,
             error_message = if (failed) c.error else null,
             retrying = !failed && !done && !cancelled && t.retrying > 0,
+            voices_preparing = if (layer == "audio") voicesPreparing(c) else null,
+            voice_skipped = if (layer == "audio") voiceSkippedCount(c) else 0,
         )
     }
+
+    // ── AUTO_VOICE_REFERENCE.md (2026-12-06); mirror of web generateApi.ts ──
+    val VOICE_SKIP_REASONS = listOf("skipped_voice_auto_failed", "skipped_voice_reference_broken")
+
+    /** Voice ids / names the command prepares, narrator as the literal id `narrator`; null — none. */
+    fun voicesPreparing(c: GenCommand?): List<String>? =
+        c?.voices_preparing?.takeIf { it.isNotEmpty() }?.map { v ->
+            if (v.hero_id == "narrator") "narrator" else v.name?.takeIf { it.isNotBlank() } ?: v.hero_id
+        }
+
+    /** «диктор, Иван» — `narrator` replaced by the localized label. */
+    fun voicesPreparingNames(c: GenCommand?, narratorLabel: String): String? =
+        voicesPreparing(c)?.joinToString(", ") { if (it == "narrator") narratorLabel else it }
+
+    /** Scenes skipped because a voice could not be made (В2) or is broken (В6), unique. */
+    fun voiceSkippedCount(c: GenCommand?): Int =
+        VOICE_SKIP_REASONS.flatMap { c?.skipped?.get(it).orEmpty() }.toSet().size
 
     /** GET /generate/progress (or a stream event's `progress`) → the Generator row model. */
     fun aggregateToPanel(agg: GenProgress?): ProgressPanelResponse {

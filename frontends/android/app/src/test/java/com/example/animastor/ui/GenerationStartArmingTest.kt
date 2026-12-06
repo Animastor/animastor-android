@@ -116,9 +116,11 @@ class GenerationStartArmingTest {
     @Test fun `LayerDisabled and BookHasNoText settle the refused start, the generic failure does not`() {
         assertTrue(branch("LayerDisabled").contains("settleRefusedStart(armed)"))
         assertTrue(branch("BookHasNoText").contains("settleRefusedStart(armed)"))
+        // AUTO_VOICE_REFERENCE.md: 409 voice_reference_required / auto_exhausted — nothing runs either
+        assertTrue(branch("VoiceRequired").contains("settleRefusedStart(armed)"))
         // network / 429 / anything else: unchanged (does not prove that nothing runs)
         assertFalse(branch("Other").contains("settleRefusedStart"))
-        assertEquals(2, Regex("""settleRefusedStart\(armed\)""").findAll(vm).count())
+        assertEquals(3, Regex("""settleRefusedStart\(armed\)""").findAll(vm).count())
     }
 
     @Test fun `the ViewModel port writes the real session state`() {

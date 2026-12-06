@@ -3,6 +3,24 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.3.13 (26) — 2026-12-06 — автореференс голоса, этап 1 (ветка `feat/auto-voice-reference`)
+
+- Нормативно — `animastor-docs` `architecture/AUTO_VOICE_REFERENCE.md` §0, `05-frontend/HERO_CARD.md` §2, §6;
+  backend `feat/auto-voice-reference` (orchestration 2.1.0, vbook-runtime 0.9.0).
+- Панель генерации: у строки аудио — «Готовим голоса: диктор, Иван» (`voices_preparing` команды) и
+  «Пропущено сцен: N — голос не удалось создать» (`skipped_voice_auto_failed` / `skipped_voice_reference_broken`).
+- 409 при старте: `voice_reference_required` (сломанный референс) и новый `auto_exhausted` — свой текст по коду
+  («Откройте карточку героя… «Создать заново»»), диктор называется «диктор»; ссылки на несуществующую вкладку
+  «Голоса» больше нет.
+- Карточка героя: «создан автоматически» + «Заменить» (вместо «Открепить»), жёлтый «прослушайте» (`verdict: review`),
+  «Создать заново» → `POST /voice/auto-reset` (сломанный референс; без референса — сброс счёта попыток),
+  «Перегенерировать N сцен» → `GET /voice/affected` (чтение) и по нажатию `POST /generate {scope: scenes, layers}`;
+  у кандидата — «авто · серия S, кандидат N».
+- Сетка героев: цветная точка «●» под строкой характеристик плитки героя с автоголосом (жёлтая — «прослушайте»).
+- Исправлено: тост на 409 показывал английское сообщение сервера — теперь свой текст по коду (`StartError.VoiceRequired`).
+- Тесты: `TaskStatusHelpersTest`, `GenerateApiV2Test`, `HeroCardControllerTest` (+4), сторожа `GeneratorButtonsTest`
+  (путь POST /generate из карточки — только по нажатию) и `GenerationStartArmingTest`; `testDebugUnitTest` 414/0.
+
 ## 0.3.12 (25) — 2026-12-06 — референс голоса: вердикт approved / review / retry_needed (ветка `feat/voice-ref-verdict-tail`)
 
 - Паритет с web (`HeroCard.tsx` `VerdictNotes`), нормативно — `animastor-docs` `architecture/VOICE_REFERENCES.md` §5.6,
