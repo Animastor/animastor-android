@@ -99,4 +99,23 @@ class GenerateApiV2Test {
         assertNull(GenerateApiV2.parseGenStreamEvent("""{"type":"progress","layer":"audio"}""", gson))
         assertNull(GenerateApiV2.parseGenStreamEvent("""{"type":"gen_progress","progress":{}}""", gson))
     }
+
+    // AUTO_VOICE_REFERENCE.md: «Готовим голоса: …» and the voice-skip count reach the audio row only
+    @Test fun voicesPreparingAndVoiceSkips() {
+        val json = """{"book_id":"b1","active":true,"commands":[{"command_id":"c1","status":"active","layers":["audio","video"],
+            "scope":{"level":"book"},"by_layer":{},"scenes":[],
+            "voices_preparing":[{"hero_id":"narrator","name":null,"status":"running"},{"hero_id":"ivan","name":"Иван","status":"queued"}],
+            "skipped":{"skipped_voice_auto_failed":["s1","s2"],"skipped_voice_reference_broken":["s2","s3"],"skipped_needs_audio":["s9"]}}]}"""
+        val agg = gson.fromJson(json, GenProgress::class.java)
+        assertEquals("диктор, Иван", GenerateApiV2.voicesPreparingNames(agg.commands[0], "диктор"))
+        assertEquals(3, GenerateApiV2.voiceSkippedCount(agg.commands[0]))
+        val p = GenerateApiV2.aggregateToPanel(agg)
+        val audio = p.tasks.first { it.type == "audio" }
+        val video = p.tasks.first { it.type == "video" }
+        assertEquals(listOf("narrator", "Иван"), audio.voices_preparing)
+        assertEquals(3, audio.voice_skipped)
+        assertEquals(null, video.voices_preparing)
+        assertEquals(0, video.voice_skipped)
+        assertEquals(null, GenerateApiV2.voicesPreparingNames(GenCommand(), "диктор"))
+    }
 }

@@ -98,6 +98,18 @@ interface HeroApi {
     @HTTP(method = "DELETE", path = "/api/v1/book/{bookId}/heroes/{heroId}/voice/reference", hasBody = false)
     suspend fun clearVoiceReference(@Path("bookId") bookId: String, @Path("heroId") heroId: String): Response<ResponseBody>
 
+    /** AUTO_VOICE_REFERENCE.md: «Создать заново» — unpin a broken reference, reset the auto-series count. */
+    @POST("/api/v1/book/{bookId}/heroes/{heroId}/voice/auto-reset")
+    suspend fun resetAutoVoice(@Path("bookId") bookId: String, @Path("heroId") heroId: String, @Body body: RequestBody): Response<ResponseBody>
+
+    /** AUTO_VOICE_REFERENCE.md: scenes voiced with a previous reference (a READ). */
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/voice/affected")
+    suspend fun voiceAffected(@Path("bookId") bookId: String, @Path("heroId") heroId: String): Response<ResponseBody>
+
+    /** «Перегенерировать N сцен» — an ordinary POST /generate command. */
+    @POST("/api/v1/book/{bookId}/generate")
+    suspend fun generate(@Path("bookId") bookId: String, @Body body: RequestBody): Response<ResponseBody>
+
     /** Image references — backend step 7; until then 404 and the card degrades the block. */
     @Multipart
     @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs")
@@ -167,6 +179,9 @@ data class VoiceCandidate(
     /** Sound before the first / after the last word of the phrase (Whisper word timestamps). */
     val head_check: VoiceEdgeCheck? = null,
     val tail_check: VoiceEdgeCheck? = null,
+    /** AUTO_VOICE_REFERENCE.md: "auto" for an automatic candidate, with its series / number. */
+    val origin: String? = null,
+    val auto: VoiceAutoKey? = null,
 )
 
 /** One edge of a candidate: seconds of sound outside the phrase and the words heard there. */
@@ -190,7 +205,23 @@ data class VoiceCandidatesResponse(
     val reference_outdated: Boolean? = null,
     /** The pinned reference was accepted by a person past a failed check. */
     val reference_verification_override: Boolean? = null,
+    /** AUTO_VOICE_REFERENCE.md (2026-12-06) */
+    val reference_origin: String? = null,
+    val reference_verdict: String? = null,
+    val reference_broken: Boolean? = null,
 )
+
+/** GET /voice/affected — scenes voiced with a previous reference of this voice. */
+data class VoiceAffected(
+    val count: Int = 0,
+    val scenes: List<VoiceAffectedScene>? = null,
+    val layers: List<String>? = null,
+)
+
+data class VoiceAffectedScene(val chapter_id: String? = null, val scene_id: String? = null, val video_ready: Boolean? = null)
+
+/** An automatic candidate: series S, candidate N. */
+data class VoiceAutoKey(val series: Int? = null, val n: Int? = null)
 
 /** 200 of a hero / look mutation — the scenes whose image / video became stale. */
 data class HeroMutationResult(
@@ -345,6 +376,25 @@ class HeroRepository(private val api: HeroApi) {
     }
 
     suspend fun clearVoiceReference(bookId: String, heroId: String): JsonObject = call { api.clearVoiceReference(bookId, heroId) }
+
+    /** «Создать заново» (AUTO_VOICE_REFERENCE.md В6/В8). */
+    suspend fun resetAutoVoice(bookId: String, heroId: String): JsonObject =
+        call { api.resetAutoVoice(bookId, heroId, body(emptyMap<String, Any>())) }
+
+    /** READ: scenes voiced with a previous reference (В9). */
+    suspend fun voiceAffected(bookId: String, heroId: String): VoiceAffected =
+        plainGson.fromJson(call { api.voiceAffected(bookId, heroId) }, VoiceAffected::class.java)
+
+    /** «Перегенерировать N сцен» — scope scenes, layers from [VoiceAffected], mode missing, one id per click. */
+    suspend fun regenerateAffected(bookId: String, a: VoiceAffected, clientActionId: String): JsonObject {
+        val payload = linkedMapOf<String, Any?>(
+            "scope" to linkedMapOf("level" to "scenes", "scene_ids" to a.scenes.orEmpty().mapNotNull { it.scene_id }),
+            "layers" to (a.layers ?: listOf("audio")),
+            "mode" to "missing",
+            "client_action_id" to clientActionId,
+        )
+        return call { api.generate(bookId, body(payload)) }
+    }
 
     suspend fun uploadImageRef(bookId: String, heroId: String, fileName: String, mime: String, bytes: ByteArray, kind: String): JsonObject {
         val filePart = MultipartBody.Part.createFormData("file", fileName, bytes.toRequestBody(mime.toMediaType()))

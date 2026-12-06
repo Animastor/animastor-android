@@ -498,6 +498,10 @@ data class ProgressPanelResponse(
 )
 
 data class ProgressTask(
+    /** AUTO_VOICE_REFERENCE.md: voices the audio command prepares (`narrator` = the narrator). */
+    val voices_preparing: List<String>? = null,
+    /** AUTO_VOICE_REFERENCE.md: scenes skipped because their voice could not be made. */
+    val voice_skipped: Int = 0,
     val task_id: String? = null,
     val type: String = "",
     val scope: String = "whole_book",

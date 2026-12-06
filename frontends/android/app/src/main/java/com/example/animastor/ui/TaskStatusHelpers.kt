@@ -207,6 +207,10 @@ object TaskStatusHelpers {
          *  generate. The text comes from strings.xml by code, never from the
          *  (English) server message. */
         object BookHasNoText : StartError()
+        /** AUTO_VOICE_REFERENCE.md (2026-12-06): 409 `voice_reference_required` (a broken
+         *  pinned reference) or `auto_exhausted` (two automatic series today) — our own
+         *  text by code, never the English server message. */
+        data class VoiceRequired(val autoExhausted: Boolean, val characterIds: List<String>) : StartError()
         data class Other(val message: String) : StartError()
     }
 
@@ -227,6 +231,12 @@ object TaskStatusHelpers {
             ?: obj?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
         if (httpCode == 422 && code == "book_has_no_text") return StartError.BookHasNoText
         val codeField = obj?.get("code")?.takeIf { it.isJsonPrimitive }?.asString
+        if (httpCode == 409 && (codeField == "voice_reference_required" || codeField == "auto_exhausted")) {
+            val ids = obj?.get("character_ids")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
+                .orEmpty()
+            return StartError.VoiceRequired(codeField == "auto_exhausted", ids)
+        }
         if (httpCode == 409 && codeField == "layer_disabled") {
             val listed = obj?.get("disabled_layers")
                 ?.takeIf { it.isJsonArray }?.asJsonArray

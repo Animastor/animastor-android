@@ -351,4 +351,65 @@ class HeroCardControllerTest {
         c.pin(got, null)
         assertEquals(JsonParser.parseString("""{"name":"c2.wav","locked":true}"""), JsonParser.parseString(server.takeRequest().body.readUtf8()))
     }
+
+    // ── AUTO_VOICE_REFERENCE.md (2026-12-06) ─────────────────────────────
+
+    private fun autoYura(verdict: String) = HeroFixtures.hero(
+        """{"id":"yura","name":"Юра","voice":{"timbre":"T","reference":{"file":"voices/yura/auto-1-1.wav","sha256":"${"a".repeat(64)}","locked":true,"origin":"auto","verdict":"$verdict"},"reference_state":"ok"}}""")
+
+    @Test fun `auto reference - grid mark, card badges, Replace instead of Unpin`() {
+        assertEquals("review", HeroCardLogic.autoVoiceMark(autoYura("review")))
+        assertEquals("auto", HeroCardLogic.autoVoiceMark(autoYura("approved")))
+        assertNull(HeroCardLogic.autoVoiceMark(HeroFixtures.yura))
+        val vb = HeroCardLogic.voiceBlock(autoYura("review"), emptyList(), false, false, false, false)
+        assertTrue(vb.auto); assertTrue(vb.listen); assertFalse(vb.broken)
+        val plain = HeroCardLogic.voiceBlock(HeroFixtures.yura, emptyList(), false, false, false, false)
+        assertFalse(plain.auto); assertFalse(plain.listen)
+        // the list may say it too (hero data not yet re-read)
+        assertTrue(HeroCardLogic.voiceBlock(HeroFixtures.yura, emptyList(), false, false, false, false, false, "auto", "review", false).listen)
+        assertTrue(HeroCardLogic.voiceBlock(HeroFixtures.yura, emptyList(), false, false, false, false, false, null, null, true).broken)
+        assertEquals(3 to 2, HeroCardLogic.autoCandidateKey(VoiceCandidate(name = "auto-3-2.wav", origin = "auto", auto = com.example.animastor.repository.VoiceAutoKey(3, 2))))
+        val src = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
+        assertTrue(src.contains("if (vb.auto) \"hero_ref_replace\" else \"hero_ref_unpin\""))
+    }
+
+    @Test fun `Create again - POST auto-reset by a click, then the list is re-read`() = runBlocking {
+        answer(body = """{"saved":true,"unpinned":true}""")
+        answer(body = """{"candidates":[]}""")
+        val c = controller()
+        assertTrue(c.resetAuto())
+        val r = server.takeRequest()
+        assertEquals("POST", r.method)
+        assertEquals("/api/v1/book/b1/heroes/yura/voice/auto-reset", r.path)
+        assertTrue(c.resetDone)
+        assertEquals("/api/v1/book/b1/heroes/yura/voice/candidates", server.takeRequest().path)
+    }
+
+    @Test fun `Regenerate N scenes - affected is a read, the click sends one generate command`() = runBlocking {
+        answer(body = """{"count":2,"scenes":[{"chapter_id":"ch1","scene_id":"s1","video_ready":true},{"chapter_id":"ch1","scene_id":"s2","video_ready":false}],"layers":["audio","video"]}""")
+        val c = controller()
+        c.loadAffected()
+        val read = server.takeRequest()
+        assertEquals("GET", read.method)
+        assertEquals("/api/v1/book/b1/heroes/yura/voice/affected", read.path)
+        assertEquals(2, c.affected?.count)
+        answer(body = """{"command_id":"cmd1","existing":false}""")
+        assertTrue(c.regenerateAffected(HeroCardLogic.clickAction("hero_card.voice_regenerate")))
+        val r = server.takeRequest()
+        assertEquals("POST", r.method)
+        assertEquals("/api/v1/book/b1/generate", r.path)
+        val body = JsonParser.parseString(r.body.readUtf8()).asJsonObject
+        assertEquals(JsonParser.parseString("""{"level":"scenes","scene_ids":["s1","s2"]}"""), body.get("scope"))
+        assertEquals(JsonParser.parseString("""["audio","video"]"""), body.get("layers"))
+        assertEquals("missing", body.get("mode").asString)
+        assertTrue(body.get("client_action_id").asString.isNotEmpty())
+        assertNull(c.affected)
+    }
+
+    @Test fun `affected is not read without a pinned reference`() = runBlocking {
+        val c = controller(HeroFixtures.hero("""{"id":"mute","name":"М","voice":{"timbre":"T"}}"""))
+        c.loadAffected()
+        assertEquals(0, server.requestCount)
+        assertNull(c.affected)
+    }
 }

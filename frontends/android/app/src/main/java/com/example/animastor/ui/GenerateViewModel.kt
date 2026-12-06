@@ -717,6 +717,8 @@ class GenerateViewModel(
         data class LayerDisabled(val workerTypes: List<String>) : GenerationResult()
         /** 2026-11-24: POST /generate 422 book_has_no_text — a blank book, no task was created. */
         object BookHasNoText : GenerationResult()
+        /** AUTO_VOICE_REFERENCE.md: 409 voice_reference_required / auto_exhausted — no task was created. */
+        data class VoiceRequired(val autoExhausted: Boolean, val characterIds: List<String>) : GenerationResult()
     }
 
     fun startGeneration(
@@ -799,6 +801,10 @@ class GenerateViewModel(
                             // nor the timer / stream this click armed.
                             settleRefusedStart(armed)
                             onResult(GenerationResult.BookHasNoText)
+                        }
+                        is TaskStatusHelpers.StartError.VoiceRequired -> {
+                            settleRefusedStart(armed)
+                            onResult(GenerationResult.VoiceRequired(err.autoExhausted, err.characterIds))
                         }
                     }
                 }
@@ -2286,7 +2292,9 @@ class GenerateViewModel(
                 retrying = sw.retrying,
                 retryNo = sw.retry_no,
                 retryMax = sw.retry_max,
-                retryAt = sw.retry_at
+                retryAt = sw.retry_at,
+                voicesPreparing = sw.voices_preparing,
+                voiceSkipped = sw.voice_skipped
             ))
         }
 
@@ -2512,7 +2520,11 @@ data class TaskRow(
     val retryNo: Int? = null,
     val retryMax: Int? = null,
     /** Retry due time (ms epoch); drives the client-side countdown. */
-    val retryAt: Long? = null
+    val retryAt: Long? = null,
+    /** AUTO_VOICE_REFERENCE.md: «Готовим голоса: …» (`narrator` = the narrator). */
+    val voicesPreparing: List<String>? = null,
+    /** AUTO_VOICE_REFERENCE.md: «Пропущено сцен: N — голос не удалось создать». */
+    val voiceSkipped: Int = 0
 )
 
 /**

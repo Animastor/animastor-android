@@ -316,4 +316,12 @@ class TaskStatusHelpersTest {
         assertNull(TaskStatusHelpers.failedSceneCaption(emptyList(),
             FailedSceneRef(chapter_id = null, scene_id = "sc-1")))
     }
+
+    // AUTO_VOICE_REFERENCE.md (2026-12-06): our own text by code — never the English server message
+    @Test fun `409 voice_reference_required and auto_exhausted are classified with the ids`() {
+        assertEquals(TaskStatusHelpers.StartError.VoiceRequired(false, listOf("narrator", "anna")),
+            TaskStatusHelpers.classifyStartError(409, """{"code":"voice_reference_required","error":"Voice reference required","character_ids":["narrator","anna",3]}""", "HTTP 409", listOf("audio")))
+        assertEquals(TaskStatusHelpers.StartError.VoiceRequired(true, listOf("ivan")),
+            TaskStatusHelpers.classifyStartError(409, """{"code":"auto_exhausted","character_ids":["ivan"],"series_per_day":2}""", "HTTP 409", listOf("audio")))
+    }
 }

@@ -560,8 +560,19 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
      * retry pause keeps its spinner/timer; below it — the countdown line and
      * (optionally) the reason of the last error. The client performs no action.
      */
+    /** AUTO_VOICE_REFERENCE.md: «Готовим голоса: диктор, Иван» / «Пропущено сцен: N — …» (web parity). */
+    private fun voiceNoteText(taskRow: TaskRow): String? {
+        val parts = mutableListOf<String>()
+        taskRow.voicesPreparing?.takeIf { it.isNotEmpty() }?.let { v ->
+            val names = v.joinToString(", ") { if (it == "narrator") getString(R.string.voice_narrator_lc) else it }
+            parts.add(getString(R.string.gen_voices_preparing, names))
+        }
+        if (taskRow.voiceSkipped > 0) parts.add(getString(R.string.gen_voice_skipped, taskRow.voiceSkipped))
+        return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
     private fun bindRetryNotes(rowBinding: ItemWorkerProgressBinding, taskRow: TaskRow) {
-        val note = retryNoteText(taskRow, System.currentTimeMillis())
+        val note = retryNoteText(taskRow, System.currentTimeMillis()) ?: voiceNoteText(taskRow)
         rowBinding.workerRetryNote.text = note ?: ""
         rowBinding.workerRetryNote.visibility = if (note != null) View.VISIBLE else View.GONE
         val hasError = taskRow.errorClass != null || taskRow.errorCode != null || taskRow.errorMessage != null
@@ -1162,6 +1173,12 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             // 2026-11-24: 422 book_has_no_text — our own text by code, never "HTTP 422".
             is GenerateViewModel.GenerationResult.BookHasNoText ->
                 Toast.makeText(ctx, getString(R.string.generate_book_has_no_text), Toast.LENGTH_LONG).show()
+            // AUTO_VOICE_REFERENCE.md: our own text (was the English server message)
+            is GenerateViewModel.GenerationResult.VoiceRequired -> {
+                val who = result.characterIds.joinToString(", ") { if (it == "narrator") getString(R.string.voice_narrator_lc) else it }
+                val res = if (result.autoExhausted) R.string.voice_auto_exhausted else R.string.voice_ref_required
+                Toast.makeText(ctx, getString(res, who), Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -39,6 +39,10 @@ data class VoiceReference(
     val locked: Boolean? = null,
     /** The automatic check failed and a person pinned it (vbook-runtime ≥ 0.8.1 keeps it in the hero file). */
     val verification_override: Boolean? = null,
+    /** AUTO_VOICE_REFERENCE.md (vbook-runtime 0.9.0): "auto" — pinned by an audio command, not by a person. */
+    val origin: String? = null,
+    /** Verdict of the auto-pinned candidate: approved | review («прослушайте»). */
+    val verdict: String? = null,
 )
 
 data class HeroVoice(

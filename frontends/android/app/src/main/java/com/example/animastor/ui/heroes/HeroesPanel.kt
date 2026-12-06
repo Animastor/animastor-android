@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.example.animastor.R
 import com.example.animastor.repository.Hero
 import com.example.animastor.repository.HeroIssue
 import com.example.animastor.repository.HeroModel
@@ -109,6 +110,17 @@ object HeroesPanel {
         val role = (hero.role ?: "").trim().takeIf { it.isNotEmpty() && kind != HeroModel.HeroKind.NARRATOR }
         body.addView(hint(ctx, role ?: ctx.heroStr(kind.key)).apply { gravity = Gravity.CENTER })
         statsLine(ctx, hero).takeIf { it.isNotEmpty() }?.let { body.addView(hint(ctx, it).apply { gravity = Gravity.CENTER }) }
+        // AUTO_VOICE_REFERENCE.md В10: a dot for an automatic voice (yellow — «прослушайте»), as on web
+        HeroCardLogic.autoVoiceMark(hero)?.let { mark ->
+            body.addView(TextView(ctx).apply {
+                text = "●"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(ctx.getColor(if (mark == "review") R.color.cinema_warning else R.color.cinema_accent))
+                contentDescription = ctx.heroStr(if (mark == "review") "hero_voice_auto_review" else "hero_voice_auto")
+                tag = "hero-tile-auto-" + mark
+            })
+        }
         card.contentDescription = name
         card.setOnClickListener { onOpen() }
         return card

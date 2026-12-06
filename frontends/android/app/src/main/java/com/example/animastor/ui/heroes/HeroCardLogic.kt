@@ -13,6 +13,7 @@ import com.example.animastor.repository.LookFields
 import com.example.animastor.repository.RuleThen
 import com.example.animastor.repository.RuleWhen
 import com.example.animastor.repository.VoiceCandidate
+import com.example.animastor.repository.VoiceAffected
 import com.example.animastor.ui.GeneratorCommands
 
 // ======================================================
@@ -87,6 +88,12 @@ object HeroCardLogic {
         val chooseHint: Boolean = false,
         /** The pinned reference was accepted by a person past a failed check — «подтверждён вручную». */
         val overridden: Boolean = false,
+        /** AUTO_VOICE_REFERENCE.md: «создан автоматически» + «Заменить» instead of «Открепить». */
+        val auto: Boolean = false,
+        /** auto pin without an approved candidate — «прослушайте» (В5). */
+        val listen: Boolean = false,
+        /** broken pinned reference — «Создать заново» (В6). */
+        val broken: Boolean = false,
     )
 
     fun voiceBlock(
@@ -97,6 +104,9 @@ object HeroCardLogic {
         busy: Boolean,
         timbreDirty: Boolean,
         listOverride: Boolean = false,
+        listOrigin: String? = null,
+        listVerdict: String? = null,
+        listBroken: Boolean = false,
     ): VoiceBlock {
         val status = HeroModel.referenceStatus(hero.voice)
         val pinned = status == HeroModel.ReferenceStatus.PINNED
@@ -119,6 +129,9 @@ object HeroCardLogic {
             showNoCandidates = candidates != null && others.isEmpty() && !pending,
             chooseHint = HeroModel.showChooseHint(status, candidates),
             overridden = pinned && (hero.voice?.reference?.verification_override == true || listOverride),
+            auto = autoNow(hero, listOrigin),
+            listen = autoNow(hero, listOrigin) && (hero.voice?.reference?.verdict == "review" || listVerdict == "review"),
+            broken = hero.voice?.reference != null && (listBroken || status == HeroModel.ReferenceStatus.MISSING || status == HeroModel.ReferenceStatus.MISMATCH),
         )
     }
 
@@ -186,6 +199,22 @@ object HeroCardLogic {
     }
 
     /** client_action of a card command — built ONLY inside a click listener. */
+    private fun autoNow(hero: Hero, listOrigin: String?): Boolean =
+        hero.voice?.reference != null && (hero.voice.reference.origin == "auto" || listOrigin == "auto")
+
+    /** The grid mark of an automatic voice (В10): "auto" | "review" | null (web autoVoiceMark). */
+    fun autoVoiceMark(hero: Hero): String? {
+        val ref = hero.voice?.reference ?: return null
+        if (ref.origin != "auto") return null
+        return if (ref.verdict == "review") "review" else "auto"
+    }
+
+    /** «авто · серия S, кандидат N» or null (web hero_ref_cand_auto). */
+    fun autoCandidateKey(c: VoiceCandidate): Pair<Int, Int>? {
+        val a = c.auto ?: return null
+        return (a.series ?: return null) to (a.n ?: return null)
+    }
+
     fun clickAction(source: String): ClientAction {
         val a = GeneratorCommands.userAction(source)
         return ClientAction(kind = "user_click", source = a.source, action_id = a.actionId, trusted = a.trusted)
@@ -218,6 +247,18 @@ class HeroCardController(
         private set
     var listOverride = false
         private set
+    var listOrigin: String? = null
+        private set
+    var listVerdict: String? = null
+        private set
+    var listBroken = false
+        private set
+    /** «Перегенерировать N сцен» (В9) — read when the card opens with a pinned reference. */
+    var affected: VoiceAffected? = null
+        private set
+    /** «Голос будет создан при следующей генерации аудио» after «Создать заново». */
+    var resetDone = false
+        private set
     var unavailable = false
         private set
 
@@ -242,6 +283,9 @@ class HeroCardController(
             pending = res.pending == true
             listOutdated = res.reference_outdated == true
             listOverride = res.reference_verification_override == true
+            listOrigin = res.reference_origin
+            listVerdict = res.reference_verdict
+            listBroken = res.reference_broken == true
             unavailable = false
         } catch (e: Exception) {
             if (HeroCardLogic.isUnavailable(e)) { unavailable = true; candidates = emptyList() } else error = HeroCardLogic.errorText(e)
@@ -292,6 +336,22 @@ class HeroCardController(
         act { repo.pinVoiceReference(bookId, hero.id, c.name, null, override = true) }
 
     suspend fun unpin(): Boolean = act { repo.clearVoiceReference(bookId, hero.id) }
+
+    /** READ — only for a pinned reference; failures are silent (the line simply does not show). */
+    suspend fun loadAffected() {
+        affected = if (hero.voice?.reference?.locked == true) {
+            runCatching { repo.voiceAffected(bookId, hero.id) }.getOrNull()?.takeIf { it.count > 0 }
+        } else null
+    }
+
+    /** «Создать заново» (В6 / В8). */
+    suspend fun resetAuto(): Boolean = act { repo.resetAutoVoice(bookId, hero.id) }.also { if (it) { resetDone = true; loadCandidates() } }
+
+    /** «Перегенерировать N сцен» — a click only; one client_action_id per click. */
+    suspend fun regenerateAffected(action: ClientAction): Boolean {
+        val a = affected ?: return false
+        return act { repo.regenerateAffected(bookId, a, action.action_id) }.also { if (it) affected = null }
+    }
 
     suspend fun deleteCandidate(c: VoiceCandidate): Boolean =
         act { repo.deleteVoiceCandidate(bookId, hero.id, c.name) }.also { if (it) loadCandidates() }

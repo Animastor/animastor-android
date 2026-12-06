@@ -152,7 +152,13 @@ class GeneratorButtonsTest {
             if (f.name == "Repository.kt" || f.name == "BackendApi.kt") continue
             if (Regex("\\.generate\\(bookId").containsMatchIn(text)) callers += f.name
         }
-        assertEquals(listOf("GenerateViewModel.kt"), callers)
+        // AUTO_VOICE_REFERENCE.md В9: the hero card «Перегенерировать N сцен» (HeroRepository.regenerateAffected)
+        // — reachable only through HeroCardController.regenerateAffected(action: ClientAction) from a click.
+        assertEquals(listOf("GenerateViewModel.kt", "HeroApi.kt"), callers.sorted())
+        val card = mainSource("ui/heroes/HeroCardLogic.kt")
+        assertTrue(card.contains("suspend fun regenerateAffected(action: ClientAction)"))
+        val dialog = mainSource("ui/heroes/HeroCardDialog.kt")
+        assertTrue(dialog.contains("HeroCardLogic.clickAction(\"hero_card.voice_regenerate\")"))
         val vm = mainSource("ui/GenerateViewModel.kt")
         val guard = vm.indexOf("if (!GeneratorCommands.mayStart(action))")
         val call = vm.indexOf("_repository.generate(bookId, body)")
