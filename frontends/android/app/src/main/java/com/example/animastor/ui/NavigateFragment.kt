@@ -19,18 +19,24 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.animastor.R
 import com.example.animastor.databinding.FragmentNavigateBinding
 import com.example.animastor.repository.BookData
+import com.example.animastor.repository.PAGES_CHAPTER
+import com.example.animastor.repository.PlaybackQueue
 import com.example.animastor.repository.ResilientReloader
 import com.example.animastor.repository.ResourceInvalidations
-import com.example.animastor.repository.unitIndex
-
-import com.example.animastor.repository.Chapter
 import com.example.animastor.repository.ReorderChapter
-import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.launch
 
+/**
+ * Book tree (VBook 5, animastor-docs 05-frontend/VBOOK_V5_API.md §2, §4.1):
+ * rows in the order of the server's `playback_order` — pages as their own
+ * rows, scenes under their chapter's `display_label`, readiness from the
+ * queue's `state`, unit thumbnails from the storyboard's versioned
+ * `image.url`. Nothing is numbered or translated on the client.
+ * Web twin: packages/animastor-web-navigator/src/NavigatePage.tsx.
+ */
 class NavigateFragment : Fragment(R.layout.fragment_navigate) {
 
     private var binding: FragmentNavigateBinding? = null
@@ -42,12 +48,14 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
     }
 
     private var bookData: BookData? = null
+    private var queue: PlaybackQueue? = null
+    /** Unit pictures of expanded scenes: `chapter|scene` → (unitId → versioned URL). */
+    private var thumbs: SceneThumbs = emptyMap()
+    /** Storyboard URL last read for a scene key (a new version → re-read). */
+    private val storyboardSeen = mutableMapOf<String, String>()
     private val expandedScenes = mutableSetOf<String>()
     // Persistent user overrides for chapter expansion (chapterId → explicitly
-    // expanded/collapsed). Absent entries follow the default rule below. Without
-    // this map the manual toggle is lost: rebuildStructure() recomputed `expanded`
-    // from the hard rule on every click (06 §14 no-op bug) — chapters in a book
-    // with more than 3 chapters could never be expanded by tap.
+    // expanded/collapsed). Absent entries follow the default rule below.
     private val chapterExpandedOverrides = mutableMapOf<String, Boolean>()
     private var lastPositionKey: String? = null
     private var isLoading = false
@@ -64,7 +72,16 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
                     if (item.chapterId != null && item.sceneId != null) {
                         playbackViewModel.seekToPosition(item.chapterId, item.sceneId, item.index, item.unit.id)
                     }
-
+                    (requireActivity() as? MainActivity)?.switchToPlayTab()
+                }
+                is StructureItem.PageItem -> {
+                    SharedPositionManager.navigateTo(
+                        chapterId = PAGES_CHAPTER,
+                        sceneId = item.pageId,
+                        unitId = null,
+                        unitIndex = 0
+                    )
+                    playbackViewModel.seekToPosition(PAGES_CHAPTER, item.pageId, 0)
                     (requireActivity() as? MainActivity)?.switchToPlayTab()
                 }
                 is StructureItem.SceneItem -> {
@@ -76,18 +93,15 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
                     rebuildStructure()
                 }
                 is StructureItem.ChapterItem -> {
-                    if (item.chapterId != null) {
-                        chapterExpandedOverrides[item.chapterId] = !item.expanded
-                    }
+                    chapterExpandedOverrides[item.chapterId] = !item.expanded
                     rebuildStructure()
                 }
             }
         },
         previewLoader = { item, imageView ->
-            loadUnitPreview(item, imageView)
+            loadUnitThumb(item, imageView)
         },
-        onReorder = { _ ->
-        }
+        onReorder = { _ -> }
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -149,7 +163,7 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
                                 if (currentChapter != null) {
                                     chapters.add(ReorderChapter(currentChapter, currentScenes.toList()))
                                 }
-                                currentChapter = item.id
+                                currentChapter = item.chapterId
                                 currentScenes = mutableListOf()
                             }
                             is StructureItem.SceneItem -> {
@@ -168,7 +182,7 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
         touchHelper.attachToRecyclerView(binding?.structureList)
 
         observePosition()
-        observeGenerationCompletion()
+        observeReloads()
         loadBook()
     }
 
@@ -189,54 +203,15 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
 
     private fun updatePositionBar(pos: ActivePosition) {
         if (binding == null) return
-        if (pos.chapterId != null) {
-            val ch = bookData?.chapters?.firstOrNull { it.chapter_id == pos.chapterId }
-            val sc = ch?.scenes?.firstOrNull { it.scene_id == pos.sceneId }
-
-            val isSpecial = ch?.is_special == true
-            val scIdx = sc?.display_index ?: 0
-            val uIdx = bookData?.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex) ?: 0
-            val chTitle = ch?.chapter_title?.takeIf { it.isNotBlank() }
-            val scTitle = sc?.scene_title?.takeIf { it.isNotBlank() }
-            val chLabel = if (isSpecial) {
-                when (ch?.type?.lowercase()) {
-                    "cover" -> getString(R.string.navigate_cover)
-                    "prologue" -> getString(R.string.navigate_prologue)
-                    else -> chTitle ?: (ch?.type?.replaceFirstChar { it.uppercase() } ?: "")
-                }
-            } else if (ch?.display_number != null) {
-                val prefix = "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                if (chTitle != null && chTitle.isNotBlank() && !chTitle.matches(Regex("""^\p{L}+\s+\d+$"""))) {
-                    if (chTitle.contains(Regex("""\d"""))) chTitle else "$prefix — $chTitle"
-                } else {
-                    prefix
-                }
-            } else if (chTitle != null) {
-                chTitle
-            } else {
-                ""
-            }
-            val scLabel = if (scIdx > 0) "${getString(R.string.navigate_scene)} $scIdx" else ""
-            val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else ""
-            if (chLabel.isEmpty()) { positionLabel()?.text = ""; return }
-            val fullLabel = if (isSpecial) {
-                if (scTitle != null) "$chLabel / $scLabel — $scTitle / $unitLabel"
-                else "$chLabel / $scLabel / $unitLabel"
-            } else if (chTitle != null && scTitle != null) {
-                // chTitle already in chLabel, use chLabel directly
-                "$chLabel / $scLabel — $scTitle / $unitLabel"
-            } else if (scTitle != null) {
-                "$chLabel / $scLabel — $scTitle / $unitLabel"
-            } else {
-                "$chLabel / $scLabel / $unitLabel"
-            }
-            positionLabel()?.text = fullLabel
-        } else {
+        val data = bookData ?: run {
             positionLabel()?.text = getString(R.string.navigate_no_position)
+            return
         }
+        val caption = positionCaption(data, pos) { u -> "${getString(R.string.navigate_unit)} $u" }
+        positionLabel()?.text = caption.ifBlank { getString(R.string.navigate_no_position) }
     }
 
-    private fun observeGenerationCompletion() {
+    private fun observeReloads() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // Both collectors live in their own launch: SharedFlow.collect
@@ -244,22 +219,13 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
                 // it in this block unreachable (and the second collector dead).
                 launch {
                     viewModel.playbackPrepared.collect { prep ->
-                        // Reload book structure when new content is available.
-                        // The isLoading guard prevents redundant fetches:
-                        //   - Replay emission (replay=1) arrives while loadBook() from
-                        //     onViewCreated is still running → isLoading=true → skip
-                        //   - First real emission with no prior replay → isLoading=false → fetch
-                        //   - Subsequent generation completions → isLoading=false → fetch
+                        // Generation finished → re-read the book and the queue
+                        // (new labels, new readiness, new storyboard versions).
                         if (viewModel.bookId.isNotBlank() && viewModel.bookId == prep.bookId) {
                             loadBook()
                         }
                     }
                 }
-                // ── Invalidation pipeline (view layer) ──────────────────
-                // The book JSON changed outside this screen (AI Assistant
-                // patch, another device) — re-read the structure so the tree
-                // shows new/renamed chapters, scenes and units without a
-                // manual refresh. Same resource-key contract as EditFragment.
                 launch {
                     ResourceInvalidations.events.collect { event ->
                         val currentBook = viewModel.bookId
@@ -276,6 +242,7 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() }
         if (bookId == null) {
             bookData = null
+            queue = null
             adapter.submitList(emptyList())
             binding?.emptyState?.visibility = View.VISIBLE
             binding?.loadingIndicator?.visibility = View.GONE
@@ -295,9 +262,13 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
                 if (result is ResilientReloader.Result.Success) {
                     bookData = result.value
                 }
+                // Readiness of the rows — the queue's `state` (non-fatal:
+                // the rows still show without it).
+                queue = runCatching { viewModel.repository.getPlaybackQueue(bookId) }.getOrNull()
                 if (bookData != null) {
                     rebuildStructure()
                     updatePositionBar(SharedPositionManager.current.value)
+                    loadThumbs()
                 }
             } finally {
                 binding?.loadingIndicator?.visibility = View.GONE
@@ -309,9 +280,34 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
         }
     }
 
+    /** Unit pictures of the expanded scenes: storyboard `image.url` (state ready). */
+    private fun loadThumbs() {
+        val q = queue ?: return
+        for (item in q.items) {
+            if (item.kind != "scene") continue
+            val url = item.storyboard ?: continue
+            val key = "${item.gen_chapter_id}|${item.gen_scene_id}"
+            if (!expandedScenes.contains(key) || storyboardSeen[key] == url) continue
+            storyboardSeen[key] = url
+            lifecycleScope.launch {
+                val sb = runCatching { viewModel.repository.getStoryboardByUrl(url) }.getOrNull()
+                if (sb == null) {
+                    storyboardSeen.remove(key)
+                    return@launch
+                }
+                if (storyboardSeen[key] != url) return@launch // superseded by a newer version
+                val pics = sb.ius.mapNotNull { iu ->
+                    val img = iu.image
+                    if (img?.state == "ready" && !img.url.isNullOrBlank()) iu.unit_id to img.url!! else null
+                }.toMap()
+                thumbs = thumbs + (key to pics)
+                rebuildStructure()
+            }
+        }
+    }
+
     private fun rebuildStructure() {
         val data = bookData ?: return
-        val chapters = data.chapters ?: emptyList()
         val pos = SharedPositionManager.current.value
         val items = mutableListOf<StructureItem>()
 
@@ -323,85 +319,54 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
             lastPositionKey = posKey
         }
 
-        for ((chIdx, ch) in chapters.withIndex()) {
-            val chTitle = ch.chapter_title?.take(60)?.replace('\n', ' ')?.trim()
-            val isSpecial = ch.is_special
-            val chLabel = if (isSpecial) {
-                when (ch.type?.lowercase()) {
-                    "cover" -> getString(R.string.navigate_cover)
-                    "prologue" -> getString(R.string.navigate_prologue)
-                    else -> chTitle ?: (ch.type?.replaceFirstChar { it.uppercase() } ?: "")
-                }
-            } else if (ch.display_number != null) {
-                val prefix = "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                if (chTitle != null && chTitle.isNotBlank() && !chTitle.matches(Regex("""^\p{L}+\s+\d+$"""))) {
-                    if (chTitle.contains(Regex("""\d"""))) chTitle else "$prefix — $chTitle"
-                } else {
-                    prefix
-                }
-            } else if (chTitle != null) {
-                chTitle
-            } else {
-                "${getString(R.string.navigate_chapter)} ${chIdx + 1}"
-            }
-            val chKey = ch.chapter_id
-            val defaultExpanded = chKey == pos.chapterId || chapters.size <= 3
-            val expanded = if (chKey != null && chapterExpandedOverrides.containsKey(chKey)) {
-                chapterExpandedOverrides[chKey] == true
-            } else {
-                defaultExpanded
-            }
-            val chItem = StructureItem.ChapterItem(
-                id = ch.chapter_id ?: "ch$chIdx",
-                label = chLabel,
-                type = ch.type,
-                expanded = expanded,
-                scenes = ch.scenes ?: emptyList(),
-                chapterId = ch.chapter_id
-            )
-            items.add(chItem)
-
-            if (chItem.expanded) {
-                val scenes = ch.scenes ?: emptyList()
-                for ((scIdx, sc) in scenes.withIndex()) {
-                    val scTitle = sc.scene_title?.take(60)?.replace('\n', ' ')?.trim()
-                    val scNum = sc.display_index ?: (scIdx + 1)
-                    val scLabel = if (scTitle != null) "${getString(R.string.navigate_scene)} $scNum — $scTitle"
-                        else "${getString(R.string.navigate_scene)} $scNum"
-                    val isCurrentScene = ch.chapter_id == pos.chapterId && sc.scene_id == pos.sceneId
-                    val scItem = StructureItem.SceneItem(
-                        id = sc.scene_id ?: "sc$scIdx",
-                        label = scLabel,
-                        type = sc.type,
-                        style = sc.style,
-                        expanded = ch.chapter_id != null && sc.scene_id != null &&
-                                expandedScenes.contains("${ch.chapter_id}|${sc.scene_id}"),
-                        units = sc.units ?: emptyList(),
-                        chapterId = ch.chapter_id,
-                        sceneId = sc.scene_id
+        for (row in buildStructure(data, queue, pos, expandedScenes, chapterExpandedOverrides, thumbs)) {
+            when (row) {
+                is NavRow.Chapter -> items.add(
+                    StructureItem.ChapterItem(
+                        id = row.id,
+                        label = row.label,
+                        expanded = row.expanded,
+                        chapterId = row.chapterId
                     )
-                    items.add(scItem)
-
-                    if (scItem.expanded) {
-                        for ((uIdx, u) in sc.units.orEmpty().withIndex()) {
-                            val textPreview = u.text?.replace('\n', ' ')?.trim()
-                            val uLabel = if (textPreview != null) "${getString(R.string.navigate_unit)} ${uIdx + 1} — $textPreview" else "${getString(R.string.navigate_unit)} ${uIdx + 1}"
-                            val isActive = isCurrentScene && uIdx == pos.unitIndex
-                            items.add(
-                                StructureItem.UnitItem(
-                                    id = u.id ?: "u$uIdx",
-                                    label = uLabel,
-                                    type = u.type,
-                                    isActive = isActive,
-                                    unit = u,
-                                    index = uIdx,
-                                    chapterId = ch.chapter_id,
-                                    sceneId = sc.scene_id
-                                )
-                            )
-                        }
-                    }
-                }
+                )
+                is NavRow.Page -> items.add(
+                    StructureItem.PageItem(
+                        id = row.id,
+                        label = row.label,
+                        pageId = row.pageId,
+                        nested = row.nested,
+                        isActive = row.isActive,
+                        stateCaption = row.state?.let { getString(stateStringRes(it)) },
+                        chapterId = row.chapterId
+                    )
+                )
+                is NavRow.SceneRow -> items.add(
+                    StructureItem.SceneItem(
+                        id = row.id,
+                        label = row.label,
+                        type = row.type,
+                        style = row.style,
+                        expanded = row.expanded,
+                        units = row.units,
+                        chapterId = row.chapterId,
+                        sceneId = row.sceneId,
+                        stateCaption = row.state?.let { getString(stateStringRes(it)) }
+                    )
+                )
+                is NavRow.UnitRow -> items.add(
+                    StructureItem.UnitItem(
+                        id = row.id,
+                        label = if (row.label.isNotBlank()) "${getString(R.string.navigate_unit)} ${row.index + 1} — ${row.label}"
+                            else "${getString(R.string.navigate_unit)} ${row.index + 1}",
+                        type = row.type,
+                        isActive = row.isActive,
+                        unit = row.unit,
+                        index = row.index,
+                        chapterId = row.chapterId,
+                        sceneId = row.sceneId,
+                        imageUrl = row.imageUrl
+                    )
+                )
             }
         }
 
@@ -409,11 +374,20 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
         scrollToActivePosition()
     }
 
+    private fun stateStringRes(state: String): Int = when (state) {
+        "stale" -> R.string.navigate_state_stale
+        "pending" -> R.string.navigate_state_pending
+        "missing" -> R.string.navigate_state_missing
+        "placeholder" -> R.string.navigate_state_placeholder
+        else -> R.string.navigate_state_pending
+    }
+
     private fun scrollToActivePosition() {
         val pos = SharedPositionManager.current.value
         if (pos.chapterId == null) return
         val activeIndex = adapter.items.indexOfFirst {
-            it is StructureItem.UnitItem && it.isActive
+            (it is StructureItem.UnitItem && it.isActive) ||
+                (it is StructureItem.PageItem && it.isActive)
         }
         if (activeIndex >= 0) {
             binding?.structureList?.post {
@@ -422,41 +396,34 @@ class NavigateFragment : Fragment(R.layout.fragment_navigate) {
         }
     }
 
-
-
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         if (!hidden) {
             lastPositionKey = null
             // Chapters collapse back to the default rule (current chapter or ≤3
             // chapters expanded) on re-entry — the fragment instance survives tab
-            // switches, so the override map must be reset explicitly. Scenes are
-            // already reset via lastPositionKey=null below; web parity: the web
-            // page remounts on entry and starts with an empty override map.
+            // switches, so the override map must be reset explicitly.
             chapterExpandedOverrides.clear()
+            thumbs = emptyMap()
+            storyboardSeen.clear()
             loadBook()
         }
     }
 
-    private fun loadUnitPreview(item: StructureItem.UnitItem, imageView: ImageView) {
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val chId = item.chapterId ?: return
-        val scId = item.sceneId ?: return
-        val iuId = item.unit.id ?: "iu${String.format("%04d", item.index)}"
+    /** The unit picture: the storyboard's versioned URL (queue data), else the offline icon. */
+    private fun loadUnitThumb(item: StructureItem.UnitItem, imageView: ImageView) {
+        imageView.setImageResource(R.drawable.ic_image_off)
+        imageView.imageTintList = android.content.res.ColorStateList.valueOf(
+            MaterialColors.getColor(imageView, com.google.android.material.R.attr.colorOnSurfaceVariant)
+        )
+        val url = item.imageUrl ?: return
         lifecycleScope.launch {
-            val bytes = viewModel.repository.getIuPreview(bookId, chId, scId, iuId, viewModel.buildId)
-            if (bytes != null) {
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bmp != null) {
-                    imageView.setImageBitmap(bmp)
-                } else {
-                    imageView.setImageResource(R.drawable.ic_image_off)
-                }
-            } else {
-                imageView.setImageResource(R.drawable.ic_image_off)
-                imageView.imageTintList = android.content.res.ColorStateList.valueOf(
-                    MaterialColors.getColor(imageView, com.google.android.material.R.attr.colorOnSurfaceVariant)
-                )
+            val bytes = runCatching { viewModel.repository.getMediaByUrl(url, "image") }.getOrNull()
+            if (bytes == null) return@launch
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bmp != null) {
+                imageView.imageTintList = null
+                imageView.setImageBitmap(bmp)
             }
         }
     }
@@ -472,10 +439,19 @@ sealed interface StructureItem {
     data class ChapterItem(
         override val id: String,
         val label: String,
-        val type: String?,
         var expanded: Boolean,
-        val scenes: List<Scene>,
-        val chapterId: String? = null
+        val chapterId: String
+    ) : StructureItem
+
+    data class PageItem(
+        override val id: String,
+        val label: String,
+        val pageId: String,
+        val nested: Boolean,
+        val isActive: Boolean,
+        /** Readiness of the element from the queue; null when it plays. */
+        val stateCaption: String?,
+        val chapterId: String?
     ) : StructureItem
 
     data class SceneItem(
@@ -486,7 +462,9 @@ sealed interface StructureItem {
         var expanded: Boolean,
         val units: List<SceneUnit>,
         val chapterId: String?,
-        val sceneId: String?
+        val sceneId: String?,
+        /** Readiness of the element from the queue; null when it plays. */
+        val stateCaption: String? = null
     ) : StructureItem
 
     data class UnitItem(
@@ -497,7 +475,9 @@ sealed interface StructureItem {
         val unit: SceneUnit,
         val index: Int,
         val chapterId: String?,
-        val sceneId: String?
+        val sceneId: String?,
+        /** Versioned unit picture from the storyboard (`image.url`, state ready). */
+        val imageUrl: String? = null
     ) : StructureItem
 }
 
@@ -535,6 +515,7 @@ class BookStructureAdapter(
             is StructureItem.ChapterItem -> 0
             is StructureItem.SceneItem -> 1
             is StructureItem.UnitItem -> 2
+            is StructureItem.PageItem -> 3
         }
     }
 
@@ -585,6 +566,9 @@ class BookStructureAdapter(
         val onSurface = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0)
         val onSurfaceVariant = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
 
+        fun withState(label: String, state: String?): String =
+            if (state == null) label else "$label  [$state]"
+
         when (item) {
             is StructureItem.ChapterItem -> {
                 holder.imageView.visibility = View.GONE
@@ -599,12 +583,33 @@ class BookStructureAdapter(
                 )
                 holder.card.setOnClickListener { onClick(item) }
             }
+            is StructureItem.PageItem -> {
+                holder.imageView.visibility = View.GONE
+                val indent = if (item.nested) 24 else 8
+                holder.textView.setPadding(indent * 2, 12, 16, 12)
+                holder.textView.text = withState(item.label, item.stateCaption)
+                holder.textView.setTextColor(if (item.isActive) secondary else onSurface)
+                holder.textView.textSize = 14f
+                holder.textView.setTypeface(
+                    null,
+                    if (item.isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                )
+                holder.card.setCardBackgroundColor(
+                    MaterialColors.getColor(
+                        ctx,
+                        if (item.isActive) com.google.android.material.R.attr.colorSecondaryContainer
+                        else com.google.android.material.R.attr.colorSurface, 0
+                    )
+                )
+                holder.card.setOnClickListener { onClick(item) }
+            }
             is StructureItem.SceneItem -> {
                 holder.imageView.visibility = View.GONE
                 val indent = 24
                 holder.textView.setPadding(indent * 2, 12, 16, 12)
-                holder.textView.text = if (item.style != null) "${item.label} — ${item.type} (${item.style})"
+                val head = if (item.style != null) "${item.label} — ${item.type} (${item.style})"
                     else "${item.label} (${item.type ?: ctx.getString(R.string.navigate_scene_type)})"
+                holder.textView.text = withState(head, item.stateCaption)
                 holder.textView.setTextColor(onSurface)
                 holder.textView.textSize = 14f
                 holder.textView.setTypeface(null, android.graphics.Typeface.NORMAL)
