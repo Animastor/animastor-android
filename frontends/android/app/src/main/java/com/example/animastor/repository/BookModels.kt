@@ -594,15 +594,6 @@ data class BootstrapResponse(
     val scenes: Int = 0,
     /** true: the book was already bootstrapped — the call was a no-op (bootstrap idempotency). */
     val already_bootstrapped: Boolean = false,
-    val chapters: List<LazyParseChapterItem>? = null
-)
-
-data class LazyParseChapterItem(
-    val chapter_id: String? = null,
-    val chapter_title: String? = null,
-    val chapter_index: Int = 0,
-    val status: String? = null,
-    val scene_count: Int = 0
 )
 
 data class AgentStatusResponse(
@@ -637,7 +628,6 @@ data class BootstrapNextWindowResponse(
     val all_done: Boolean = false,
     val cached: Boolean = false,
     val session_id: String? = null,
-    val chapters: List<LazyParseChapterItem>? = null
 )
 
 // ======================================================

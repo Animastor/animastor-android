@@ -85,6 +85,9 @@ class BootstrapIdempotencyTest {
 
     @Test fun bootstrapResponseReadsTheNoOpFlag() {
         val gson = com.google.gson.Gson()
+        // VBook 5: the client no longer reads the legacy `chapters` list
+        // (lazy-parse shape with chapter_title / chapter_index) — unknown
+        // fields are ignored.
         val r = gson.fromJson(
             """{"book_id":"b","state":"BOOTSTRAPPED","already_bootstrapped":true,"characters":null,
                "chapters":[{"chapter":"ch-1","chapter_id":"ch-1","chapter_index":0,"scene_count":2}]}""",
@@ -92,6 +95,5 @@ class BootstrapIdempotencyTest {
         )
         assertTrue(r.already_bootstrapped)
         assertEquals(0, r.characters)
-        assertEquals("ch-1", r.chapters!!.single().chapter_id)
     }
 }
