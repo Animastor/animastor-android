@@ -73,15 +73,26 @@ data class GenerateStopResponse(
     val vbook_cancelled: Boolean = false,
 )
 
+data class GenItems(
+    val scenes: GenItemCount = GenItemCount(),
+    val pages: GenItemCount = GenItemCount()
+)
+
+data class GenItemCount(val done: Int = 0, val total: Int = 0)
+
 data class GenLayerProgress(
     val queued: Int = 0, val running: Int = 0, val done: Int = 0, val failed: Int = 0, val cancelled: Int = 0,
     val retrying: Int = 0, val joined_queued: Int = 0, val joined_running: Int = 0,
     val ready: Int = 0, val total: Int = 0, val percent: Int = 0, val scenes: Int = 0,
+    /** VBook 5: scenes and pages apart ({scenes:{done,total}, pages:{…}}). */
+    val items: GenItems? = null,
 )
 
 data class GenSceneProgress(
     val chapter_id: String? = null, val scene_id: String? = null, val layer: String? = null,
     val queued: Int = 0, val running: Int = 0, val done: Int = 0, val failed: Int = 0, val cancelled: Int = 0,
+    /** The server label of a line — a scene or a page («Титул: Глава первая»). */
+    val label: String? = null,
 )
 
 data class GenLabels(
@@ -136,9 +147,17 @@ object GenerateApiV2 {
     const val MODE_ALL = "all"
 
     /** The scope dialog id + the position → the /generate scope; null: the position is missing. */
-    fun toGenerateScope(scope: String, chapterId: String?, sceneId: String?): GenScope? = when (scope) {
+    fun toGenerateScope(
+        scope: String,
+        chapterId: String?,
+        sceneId: String?,
+        pageChapterId: String? = null
+    ): GenScope? = when (scope) {
         "whole_book" -> GenScope(level = "book")
-        "current_chapter" -> chapterId?.let { GenScope(level = "chapter", chapter_id = it) }
+        // A page position («с текущего места» from a page) starts at its chapter;
+        // the cover has none → no chapter scope (web toGenerateScope).
+        "current_chapter" -> (if (chapterId == PAGES_CHAPTER) pageChapterId else chapterId)
+            ?.let { GenScope(level = "chapter", chapter_id = it) }
         "current_scene" -> if (chapterId != null && sceneId != null) GenScope(level = "scene", chapter_id = chapterId, scene_id = sceneId) else null
         "from_current_scene" -> if (chapterId != null && sceneId != null) GenScope(level = "from_current_scene", chapter_id = chapterId, scene_id = sceneId) else null
         else -> null
@@ -148,7 +167,7 @@ object GenerateApiV2 {
     fun regenerateNeedsConfirm(scope: String): Boolean = scope != "current_scene"
 
     /** Row ■ → {command_id}; section ■ → {layer}; «Стоп всё» → {}. null: not an
-     *  orchestration layer (vbook / cover) — the caller keeps cancel-worker (задача H). */
+     *  orchestration layer (vbook) — the caller keeps cancel-worker (задача H). */
     fun stopBody(type: String?, commandId: String?): GenerateStopRequest? = when {
         !commandId.isNullOrBlank() -> GenerateStopRequest(command_id = commandId)
         type == "audio" || type == "image" || type == "video" -> GenerateStopRequest(layer = type)
@@ -194,6 +213,7 @@ object GenerateApiV2 {
             scene_label = c.labels?.scene_label,
             chapter_label = c.labels?.chapter_label,
             target_count = scenes.size,
+            items = t.items,
             started_at = epochMs(c.created_at),
             ready = if (done) total else t.ready,
             total = total,

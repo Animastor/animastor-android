@@ -70,8 +70,9 @@ object GeneratorCommands {
         sceneId: String?,
         action: UserAction,
         mode: String = GenerateApiV2.MODE_MISSING,
+        pageChapterId: String? = null,
     ): GenerateRequestBody? {
-        val genScope = GenerateApiV2.toGenerateScope(scope, chapterId, sceneId) ?: return null
+        val genScope = GenerateApiV2.toGenerateScope(scope, chapterId, sceneId, pageChapterId) ?: return null
         return GenerateRequestBody(scope = genScope, layers = workerTypes, mode = mode, client_action_id = action.actionId)
     }
 
