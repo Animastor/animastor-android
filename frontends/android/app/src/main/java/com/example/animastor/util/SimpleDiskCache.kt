@@ -19,8 +19,26 @@ class SimpleDiskCache(
 
     fun getFile(key: String, type: String): File? {
         val dir = dirs[type] ?: return null
-        val file = File(dir, sanitize(key))
-        return if (file.exists()) file else null
+        val base = sanitize(key)
+        val direct = File(dir, base)
+        if (direct.exists()) return direct
+        // put() writes "<key>.<ext>" — look the known extensions up too, or a
+        // cached blob could never be read back.
+        for (ext in listOf("mp3", "mp4", "png", "dat")) {
+            val file = File(dir, "$base.$ext")
+            if (file.exists()) return file
+        }
+        return null
+    }
+
+    /** Delete every file of [type] whose sanitized name starts with [prefix]. */
+    fun removeByPrefix(type: String, prefix: String): Int {
+        val dir = dirs[type] ?: return 0
+        var removed = 0
+        dir.listFiles()?.forEach { f ->
+            if (f.name.startsWith(prefix) && f.delete()) removed++
+        }
+        return removed
     }
 
     fun put(key: String, type: String, bytes: ByteArray, ext: String = "dat"): File {
