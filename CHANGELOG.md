@@ -3,6 +3,34 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.4.0 (27) — 2026-12-08 — VBook 5, шаг 5b: тонкий клиент (ветка `feat/vbook-v5`)
+
+- Нормативно — `animastor-docs` `05-frontend/VBOOK_V5_API.md` §1–§7; паритет — `architecture/ANDROID_WEB_PARITY.md`
+  («VBook 5 — шаг 5 (web) → шаг 6 (Android)»), повтор web-шага 5 (`animastor-web` `feat/vbook-v5`).
+- Главное правило: порядок, подписи (`label`, `display_label`), готовность (`state`, `playable`), длительности и
+  версии медиа приходят **только с сервера**. Клиент ничего не нумерует, не собирает URL и не выводит готовность.
+- Модели/API: `book.cover`, `structure.parts[]`, глава `title`/`type`/`number_text`/`display_label`/`title_page`/
+  `part_id`, сцена `display_label`, `playback_order[]`, `layer_config`; методы `getPlaybackQueue`, `patchPage`,
+  `addCover`, `deleteCover`, `rebuildTitlePage`.
+- Удалено: `/chunk/*` и `ChunkResponse.kt`, `GET /book/{id}/cover` и обложка-битмап, lazy-parse, `cover_iu_*`,
+  `*_real`, `total_chunks`, `scene_list`, `is_special`, `display_number`, `display_index`, `chapter_title`,
+  `chapter_index`, `chunk_id`, обход сцен `sceneRefs`, глава-обложка, `cancel-worker type:"cover"` и строки `cover`.
+- Плеер: очередь — только `GET /playback-queue`; играются элементы `playable: true`, остальные пропускаются.
+  Страница — одна картинка на `duration_sec` + её аудио; нет картинки → шторы. Фон до старта — `background.image`,
+  иначе шторы. Кэш медиа — по полному URL с `?v=` (новая версия → новый файл, старые вытесняются).
+  Позиция — пара `gen_chapter_id`/`gen_scene_id` (страница — `_pages`/`page_id`); очередь перезапрашивается после
+  генерации.
+- Навигатор: строки из `playback_order` (`label`), главы — `display_label`, страницы — отдельные строки, состояние —
+  `state` очереди (`navigate_state_*`), миниатюры — `image.url` сторибоарда.
+- Генератор: подписи из `label`/`labels.*`, счётчики «сцены N/M · страницы N/M» (`by_layer[].items`), `assets-state` v5
+  (`states`, `audio_placeholder`, `scenes`, `pages`), скоуп «с текущего места» от страницы, 409
+  `book_not_registered` → `layer_config_not_registered`.
+- Редактор: панель страницы (`PATCH /pages/:pageId`: текст, озвучка/голос, стиль, промпт, `hold_seconds`, «без
+  озвучки»), «Добавить/Удалить обложку» с подтверждением и `cleanup`, «Пересобрать титул», название главы — `title`.
+- Импорт: позиция после импорта — первый элемент `playback_order`; подписи ассистента и карточки героя — с сервера.
+- Тесты: `VBookV5Test` (фикстуры §2/§4.1: очередь, навигатор, редактор страницы, прогресс, assets-state),
+  `TaskStatusHelpersTest` переписан на `label` очереди; `testDebugUnitTest` 435/0.
+
 ## 0.3.13 (26) — 2026-12-06 — автореференс голоса, этап 1 (ветка `feat/auto-voice-reference`)
 
 - Нормативно — `animastor-docs` `architecture/AUTO_VOICE_REFERENCE.md` §0, `05-frontend/HERO_CARD.md` §2, §6;

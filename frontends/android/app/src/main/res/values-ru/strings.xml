@@ -200,7 +200,6 @@
     <string name="structure_parent_required">Выберите родительскую главу/сцену</string>
     <string name="structure_parent_chapter">Глава</string>
     <string name="structure_parent_scene">Сцена</string>
-    <string name="structure_chapter_option">Глава %1$d — «%2$s»</string>
     <string name="edit_field_chapter_id">ID главы</string>
     <string name="edit_field_scene_id">ID сцены</string>
     <string name="edit_save">Сохранить</string>
@@ -282,7 +281,6 @@
     <string name="worker_type_image">изображения</string>
     <string name="worker_type_video">видео</string>
     <string name="generate_layer_disabled">Включите слой «%1$s», чтобы генерировать</string>
-    <string name="progress_cover_generating">Генерация обложки...</string>
     <string name="progress_vbook_analyzing">Анализ...</string>
     <string name="progress_vbook_scenes">%1$d/%2$d</string>
     <!-- Failed VBook window (backend agent session `failed`): the red row of the
@@ -396,14 +394,10 @@
     <!-- Navigate Screen -->
     <string name="navigate_title">Оглавление</string>
     <string name="navigate_empty">Книга не загружена</string>
-    <string name="navigate_chapter">Глава</string>
-    <string name="navigate_scene">Сцена</string>
     <string name="navigate_unit">Модуль</string>
     <string name="navigate_units_count">%1$d модулей</string>
     <string name="navigate_current_position">Текущее: %1$s / %2$s / %3$s</string>
     <string name="navigate_no_position">Позиция не выбрана</string>
-    <string name="navigate_cover">Обложка</string>
-    <string name="navigate_prologue">Пролог</string>
     <string name="navigate_scene_type">сцена</string>
 
     <!-- AI Context Bar -->
@@ -1028,8 +1022,6 @@
     <string name="look_places_base">Везде, где не назначен другой облик.</string>
     <string name="look_places_none">Пока нигде — назначьте на главу или сцену.</string>
     <string name="look_place_go">Перейти в редактор сцены</string>
-    <string name="look_place_chapter">Глава %1$s</string>
-    <string name="look_place_scene">сцена %1$s</string>
     <string name="look_add_title">Новый облик</string>
     <string name="look_add_id_hint">Необязательно. Латиница, цифры, подчёркивание; пусто — сервер построит id из названия.</string>
     <string name="look_assign_title">Где действует «%1$s»</string>
@@ -1116,4 +1108,47 @@
     <string name="my_books_load_failed">Не удалось загрузить список книг: %1$s</string>
     <string name="my_books_retry">Повторить</string>
     <string name="my_books_action_failed">Ошибка: %1$s</string>
+
+    <!-- VBook 5 — состояния навигатора (очередь `state`, VBOOK_V5_API.md §4.1) -->
+    <string name="navigate_state_stale">устарело</string>
+    <string name="navigate_state_pending">не сгенерировано</string>
+    <string name="navigate_state_missing">нет файла</string>
+    <string name="navigate_state_placeholder">заглушка</string>
+
+    <!-- VBook 5 — прогресс генератора (сцены и страницы раздельно, §5) -->
+    <string name="progress_items_scenes">сцены %1$d/%2$d</string>
+    <string name="progress_items_pages">страницы %1$d/%2$d</string>
+    <string name="gen_assets_scenes">Сцены %1$d: озвучено %2$d, картинки %3$d</string>
+    <string name="gen_assets_pages">Страницы %1$d: озвучено %2$d из %3$d, картинки %4$d</string>
+    <string name="gen_assets_placeholder">заглушки: %1$d</string>
+    <string name="layer_config_not_registered">Настройки слоёв этой книги нельзя сохранить: книга не зарегистрирована на сервере. Откройте её заново через «Мои книги» или импортируйте файл ещё раз.</string>
+
+    <!-- VBook 5 — редактор страницы и обложка (§3) -->
+    <string name="page_field_text">Текст на странице</string>
+    <string name="page_field_audio_text">Текст для озвучки</string>
+    <string name="page_field_voice">Голос</string>
+    <string name="page_field_style">Стиль</string>
+    <string name="page_field_prompt">Промпт картинки</string>
+    <string name="page_field_hold">Показывать без озвучки, секунд</string>
+    <string name="page_hold_hint">Пусто — по умолчанию (5 с). Число от 0 до 600.</string>
+    <string name="page_hold_invalid">Длительность — число секунд больше 0 и не больше 600 (или пусто).</string>
+    <string name="page_no_audio">Без озвучки</string>
+    <string name="page_saved_dirty">Сохранено. Устарело элементов: %1$d — перегенерируйте их.</string>
+    <string name="page_invalid_field">Поле «%1$s»: %2$s</string>
+    <string name="page_editor_title">Страница</string>
+    <string name="cover_section">Обложка</string>
+    <string name="cover_add">Добавить обложку</string>
+    <string name="cover_open">Открыть обложку</string>
+    <string name="cover_delete">Удалить обложку</string>
+    <string name="cover_delete_confirm">Удалить обложку книги вместе с её картинкой и озвучкой?</string>
+    <string name="cover_field_title">Название</string>
+    <string name="cover_field_author">Автор</string>
+    <string name="cover_title_required">Укажите название.</string>
+    <string name="cover_exists">Обложка уже есть.</string>
+    <string name="cover_cleanup_incomplete">Обложка удалена, но не все файлы убраны: %1$s.</string>
+    <string name="title_page_rebuild">Пересобрать титул</string>
+    <string name="title_page_rebuild_confirm">Пересобрать титульную страницу главы из её названия? Ручные правки текста титула заменятся; стиль, голос и длительность сохранятся.</string>
+    <string name="title_page_rebuilt">Титул пересобран.</string>
+    <string name="title_page_none">У этой главы нет титульной страницы.</string>
+    <string name="edit_saved">Сохранено</string>
 </resources>
