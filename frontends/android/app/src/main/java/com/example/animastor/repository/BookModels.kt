@@ -23,11 +23,10 @@ data class BookData(
     val hero_issues: JsonElement? = null,
     /** behaviour.json — the global rules (schema animastor.behaviour-globals/1). */
     val behaviour: JsonElement? = null,
-    // Flat scene list in book order, computed server-side (thin-client contract).
-    // Clients build playback queues and navigation from this list instead of
-    // re-implementing chapter→scene traversal. Cover is the first entry with
-    // type == "cover". Null/empty on legacy servers → fall back to chapters.
-    val scene_list: List<SceneListEntry>? = null
+    // VBook 5 (VBOOK_V5_API.md §2): the ONE order of playback, navigation and
+    // generation — pages and scenes with ready server labels. Never rebuilt
+    // from chapters[].scenes on the client.
+    val playback_order: List<PlaybackOrderItem>? = null
 ) {
     /** Heroes in display order: the narrator first (HeroModel.orderHeroes). */
     fun heroList(): List<Hero> = HeroModel.orderHeroes(heroes)
@@ -44,8 +43,8 @@ data class BookData(
 
 fun Chapter.toLookChapter(): LookChapter = LookChapter(
     chapter_id = chapter_id,
-    chapter_title = chapter_title,
-    display_number = display_number,
+    display_label = display_label,
+    title = title,
     looks = looks,
     scenes = (scenes ?: emptyList()).map { it.toLookScene() },
 )
@@ -53,38 +52,11 @@ fun Chapter.toLookChapter(): LookChapter = LookChapter(
 fun Scene.toLookScene(): LookScene = LookScene(
     scene_id = scene_id,
     scene_title = scene_title,
-    display_index = display_index,
+    display_label = display_label,
     participants = participants,
     looks = looks,
     look_patch = look_patch,
 )
-
-/**
- * Flat scene reference in book order, provided by the backend (GET /book).
- * Used by playback/navigation instead of client-side chapter→scene flattening.
- */
-data class SceneListEntry(
-    val chapter_id: String? = null,
-    val scene_id: String? = null,
-    val type: String? = null
-)
-
-/**
- * Flat scene references in book order.
- *
- * Primary source is the server-computed `scene_list` (thin-client contract).
- * Falls back to local chapter→scene traversal only for legacy backends that
- * do not provide `scene_list` yet.
- */
-fun BookData.sceneRefs(): List<SceneRef> {
-    val flat = scene_list
-    if (!flat.isNullOrEmpty()) {
-        return flat.map { SceneRef(it.chapter_id, it.scene_id, it.type) }
-    }
-    return chapters.orEmpty().flatMap { ch ->
-        ch.scenes.orEmpty().map { SceneRef(ch.chapter_id, it.scene_id, it.type) }
-    }
-}
 
 data class Manifest(
     val vbook_version: String? = null,
@@ -115,7 +87,13 @@ data class BookMeta(
     val title: String? = null,
     val author: String? = null,
     val language: String? = null,
-    val defaults: BookDefaults? = null
+    val defaults: BookDefaults? = null,
+    /** VBook 5: the cover page (VBOOK_V5_API.md §2) — null when the book has none. */
+    val cover: BookPage? = null,
+    /** VBook 5: parts with their title / epigraph pages. */
+    val structure: BookStructure? = null,
+    /** VBook 5 step 4c: the PG value (book.json never carries it). */
+    val layer_config: LayerConfigResponse? = null
 )
 
 class BookMetaAdapter : JsonDeserializer<BookMeta> {
@@ -127,13 +105,18 @@ class BookMetaAdapter : JsonDeserializer<BookMeta> {
                 narration_voice = defaultsEl.string("narration_voice")
             )
         } else null
+        fun <T> nested(key: String, cls: Class<T>): T? =
+            obj.get(key)?.takeIf { it.isJsonObject }?.let { runCatching { context.deserialize<T>(it, cls) }.getOrNull() }
         return BookMeta(
             book_id = obj.string("book_id"),
             version = obj.string("version"),
             title = obj.titleText(),
             author = obj.string("author"),
             language = obj.string("language"),
-            defaults = defaults
+            defaults = defaults,
+            cover = nested("cover", BookPage::class.java),
+            structure = nested("structure", BookStructure::class.java),
+            layer_config = nested("layer_config", LayerConfigResponse::class.java)
         )
     }
     private fun JsonObject.string(key: String): String? =
@@ -182,30 +165,39 @@ data class RenderRules(
     val spatial_consistency: Boolean? = null
 )
 
+/**
+ * VBook 5 chapter (VBOOK_V5_API.md §2): the stored `label` («Глава») is not a
+ * caption — the caption is the ready server `display_label`, and the chapter
+ * name is `title`. Cover chapters and `chapter_intro` scenes are gone; the
+ * title page is a page.
+ */
 data class Chapter(
     val chapter_id: String? = null,
-    val chapter_title: String? = null,
+    /** Stored word from the book («Глава») — the caption is [display_label]. */
+    val label: String? = null,
+    /** «первая» / «ПЕРВАЯ» — the server number word, never re-derived. */
+    val number_text: String? = null,
+    /** The chapter name («Утро»). */
+    val title: String? = null,
+    val header_line: String? = null,
+    /** chapter | prologue | epilogue | preface | introduction | afterword | appendix | body */
     val type: String? = null,
+    val part_id: String? = null,
+    val segment_index: Int? = null,
+    /** Ready server caption («Глава первая — Утро»); null for a `body` chapter. */
+    val display_label: String? = null,
+    /** The chapter title page (a page with `kind: chapter_title`). */
+    val title_page: BookPage? = null,
     val scenes: List<Scene>? = null,
-    /** Programmatic chapter intro metadata (not a narrative scene) */
-    val intro: ChapterIntro? = null,
-    /** Server-computed display number (1-based, excludes cover/prologue). */
-    val display_number: Int? = null,
-    /** Server-decided: cover/prologue chapters are labelled by type, not "Chapter N". */
-    val is_special: Boolean = false,
     /** Look of a hero for the whole chapter: hero id → look id (VBOOK_FORMAT_V4.md §4a). */
     val looks: Map<String, String>? = null
-)
-
-data class ChapterIntro(
-    val text: String? = null,
-    val scene_title: String? = null,
-    val style: String? = null
 )
 
 data class Scene(
     val scene_id: String? = null,
     val scene_title: String? = null,
+    /** Ready server caption («Сцена 2»), never numbered on the client. */
+    val display_label: String? = null,
     val type: String? = null,
     val style: String? = null,
     val location: LocationData? = null,
@@ -215,12 +207,250 @@ data class Scene(
     /** One-off patch of a hero's look in this scene (VBook 4; `passport.*` of a scene is gone). */
     val look_patch: Map<String, LookPatch?>? = null,
     val audio: AudioConfig? = null,
-    val units: List<SceneUnit>? = null,
-    /** Server-computed display index (1-based within chapter). */
-    val display_index: Int? = null
+    val units: List<SceneUnit>? = null
 )
 
+// ======================================================
+// VBook 5 — pages, parts, playback order and queue
+// (animastor-docs 05-frontend/VBOOK_V5_API.md §1–§4). Thin client: order,
+// labels, readiness, durations and media versions come from the server only.
+// ======================================================
 
+/** The generation / media chapter of pages (VBOOK_V5_API.md §1). */
+const val PAGES_CHAPTER = "_pages"
+
+/** Page kinds: cover | part_title | epigraph | chapter_title. */
+data class PageAudio(
+    val voice: String? = null,
+    val text: String? = null
+)
+
+/** One picture for the whole page duration (+ its own audio, optional). */
+data class BookPage(
+    val page_id: String = "",
+    val kind: String? = null,
+    /** The text on the picture (verbatim). */
+    val text: String? = null,
+    /** null — a page without narration. */
+    val audio: PageAudio? = null,
+    val style: String? = null,
+    val image: ImageSection? = null,
+    /** Duration of a page without audio; null → the server default (5 s). */
+    val hold_seconds: Double? = null,
+    val source_start: Int? = null,
+    val source_end: Int? = null,
+    /** Ready server label («Обложка», «Титул: Глава первая»). */
+    val display_label: String? = null
+)
+
+data class BookPart(
+    val part_id: String = "",
+    val label: String? = null,
+    val number_text: String? = null,
+    val title: String? = null,
+    val header_line: String? = null,
+    val first_segment_index: Int? = null,
+    val start_offset: Int? = null,
+    val title_page: BookPage? = null,
+    val epigraph_page: BookPage? = null
+)
+
+data class BookStructure(
+    val chapters_order: List<String>? = null,
+    val parts: List<BookPart>? = null
+)
+
+// ── Page / cover / title page responses (VBOOK_V5_API.md §3) ──
+
+data class PatchPageResponse(
+    val saved: Boolean = false,
+    val book_id: String? = null,
+    val page_id: String? = null,
+    val page: BookPage? = null,
+    /** Number of elements the change made stale (the server decides which). */
+    val dirty_scenes: Int = 0
+)
+
+data class AddCoverResponse(
+    val saved: Boolean = false,
+    val book_id: String? = null,
+    val page: BookPage? = null
+)
+
+data class CoverCleanup(
+    val complete: Boolean = false,
+    val failed_steps: List<String>? = null
+)
+
+data class DeleteCoverResponse(
+    val saved: Boolean = false,
+    val book_id: String? = null,
+    val page_id: String? = null,
+    val cleanup: CoverCleanup? = null
+)
+
+data class RebuildTitlePageResponse(
+    val saved: Boolean = false,
+    val chapter_id: String? = null,
+    val created: Boolean = false,
+    val page: BookPage? = null,
+    val dirty_scenes: Int = 0
+)
+
+/** GET /book `playback_order[]` — the one order of playback, navigation and generation. */
+data class PlaybackOrderItem(
+    /** page | scene */
+    val kind: String = "",
+    val page_id: String? = null,
+    val page_kind: String? = null,
+    val scene_id: String? = null,
+    /** The chapter of the element (a part page — the chapter opening the part; the cover — null). */
+    val chapter_id: String? = null,
+    /** Generation / media pair: a page is `_pages` / page_id. */
+    val gen_chapter_id: String = "",
+    val gen_scene_id: String = "",
+    val label: String = ""
+)
+
+/** Readiness of a layer (VBOOK_FORMAT_V5 решение 20) — the server's word. */
+data class QueueState(
+    val audio: String = "none",
+    val image: String = "none",
+    val video: String = "none"
+)
+
+/** Versioned media reference of the queue (`?v=` changes with the content). */
+data class MediaRef(
+    val url: String = "",
+    val version: String = ""
+)
+
+/** GET /book/:id/playback-queue element (VBOOK_V5_API.md §4.1). */
+data class PlaybackQueueItem(
+    val index: Int = 0,
+    val kind: String = "",
+    val label: String = "",
+    val chapter_id: String? = null,
+    val gen_chapter_id: String = "",
+    val gen_scene_id: String = "",
+    val state: QueueState = QueueState(),
+    val playable: Boolean = false,
+    val duration_sec: Double? = null,
+    val audio: MediaRef? = null,
+    // scene
+    val scene_id: String? = null,
+    val storyboard: String? = null,
+    val video: MediaRef? = null,
+    // page
+    val page_id: String? = null,
+    val page_kind: String? = null,
+    val has_audio: Boolean? = null,
+    val hold_seconds: Double? = null,
+    val image: String? = null
+)
+
+data class QueueBackground(
+    val image: String? = null
+)
+
+data class PlaybackQueue(
+    val book_id: String = "",
+    val build_id: String = "",
+    val total: Int = 0,
+    val playable: Int = 0,
+    val items: List<PlaybackQueueItem> = emptyList(),
+    val background: QueueBackground? = null,
+    val total_scenes: Int? = null,
+    val windows_done: Boolean? = null
+)
+
+/**
+ * The playable elements of the queue, in order (VBOOK_V5_API.md §4.1, решение
+ * 21: the player plays `playable` and SKIPS the rest — no silence, no client
+ * readiness). Pure — JVM-tested on the queue fixture of §4.1.
+ */
+fun queueRefs(queue: PlaybackQueue?): List<SceneRef> =
+    queue?.items.orEmpty().filter { it.playable }.map { it ->
+        SceneRef(
+            chapterId = it.gen_chapter_id,
+            sceneId = it.gen_scene_id,
+            kind = it.kind,
+            index = it.index,
+            label = it.label,
+            audioUrl = it.audio?.url,
+            storyboardUrl = if (it.kind == "scene") it.storyboard else null,
+            videoUrl = it.video?.url,
+            imageUrl = if (it.kind == "page") it.image else null,
+            durationSec = it.duration_sec
+        )
+    }
+
+/** Server labels of a position (VBook 5, thin client) — nothing is computed or
+ *  translated on the client. A page → its display_label; a scene → the
+ *  chapter's display_label (null for a `body` chapter) and the scene's. */
+data class PositionLabels(
+    val isPage: Boolean,
+    val chapter: String?,
+    val scene: String?,
+    val sceneTitle: String?,
+    val units: Int
+)
+
+/** The playback order of the book as the server gives it (VBook 5). */
+fun BookData.playbackOrder(): List<PlaybackOrderItem> = playback_order.orEmpty()
+
+/** The position anchor of the first element (the cover page if any) — the generation pair. */
+fun BookData.firstElementPosition(): Pair<String, String>? {
+    val first = playback_order.orEmpty().firstOrNull() ?: return null
+    return first.gen_chapter_id to first.gen_scene_id
+}
+
+/** The page of a book by id: cover, part pages, chapter title pages. */
+fun BookData.findPage(pageId: String?): BookPage? {
+    if (pageId == null) return null
+    val cover = book?.cover
+    if (cover != null && cover.page_id == pageId) return cover
+    for (part in book?.structure?.parts.orEmpty()) {
+        if (part.title_page?.page_id == pageId) return part.title_page
+        if (part.epigraph_page?.page_id == pageId) return part.epigraph_page
+    }
+    for (ch in chapters.orEmpty()) {
+        if (ch.title_page?.page_id == pageId) return ch.title_page
+    }
+    return null
+}
+
+/** The chapter of a page (the cover has none). */
+fun BookData.pageChapterId(pageId: String?): String? =
+    playback_order.orEmpty().firstOrNull { it.kind == "page" && it.gen_scene_id == pageId }?.chapter_id
+
+fun BookData.positionLabels(chapterId: String?, sceneId: String?): PositionLabels? {
+    if (chapterId.isNullOrBlank()) return null
+    if (chapterId == PAGES_CHAPTER) {
+        if (sceneId.isNullOrBlank()) return null
+        val page = findPage(sceneId)
+        val label = page?.display_label
+            ?: playback_order.orEmpty().firstOrNull { it.gen_scene_id == sceneId }?.label
+        return PositionLabels(isPage = true, chapter = null, scene = label, sceneTitle = null, units = 0)
+    }
+    val ch = chapters.orEmpty().firstOrNull { it.chapter_id == chapterId } ?: return null
+    val sc = ch.scenes.orEmpty().firstOrNull { it.scene_id == sceneId }
+    return PositionLabels(
+        isPage = false,
+        chapter = ch.display_label?.trim()?.takeIf { it.isNotEmpty() },
+        scene = sc?.display_label?.trim()?.takeIf { it.isNotEmpty() },
+        sceneTitle = sc?.scene_title?.trim()?.takeIf { it.isNotEmpty() },
+        units = sc?.units?.size ?: 0
+    )
+}
+
+/** «Глава первая — Утро / Сцена 2 — Заголовок / Юнит 3»; empty parts are skipped. */
+fun formatPositionLabel(l: PositionLabels, unitLabel: String?): String {
+    val scene = l.scene?.let { s -> if (l.sceneTitle != null) "$s — ${l.sceneTitle}" else s }
+    return listOfNotNull(l.chapter, scene, unitLabel)
+        .filter { it.isNotBlank() }
+        .joinToString(" / ")
+}
 
 // ======================================================
 // Lazy Book Models (TXT import)
@@ -375,20 +605,6 @@ data class LazyParseChapterItem(
     val scene_count: Int = 0
 )
 
-data class LazyParseResponse(
-    val parsed: Int = 0,
-    val window_start: Int = -1,
-    val window_end: Int = -1,
-    val complete: Boolean = false,
-    val chapters: List<LazyParseChapterItem> = emptyList()
-)
-
-data class LazyParseToResponse(
-    val chapter: LazyBookChapter? = null,
-    val was_existing: Boolean = false,
-    val pre_parsed_ahead: Int = 0
-)
-
 data class AgentStatusResponse(
     val active: Boolean = false,
     val session_id: String? = null,
@@ -440,15 +656,6 @@ data class ImportResponse(
     val dedup: Boolean = false
 )
 
-
-data class LazyBookChapter(
-    val chapter_id: String? = null,
-    val chapter_title: String? = null,
-    val type: String? = null,
-    val chapter_index: Int = 0,
-    val status: String? = null,
-    val scenes: List<Scene>? = null
-)
 
 data class PreliminaryAnalysis(
     val title: String? = null,
@@ -515,6 +722,8 @@ data class ProgressTask(
     val end_scene_label: String? = null,
     /** Human-readable end chapter label for range scopes. */
     val end_chapter_label: String? = null,
+    /** VBook 5 (§5): scenes and pages counted apart (by_layer[layer].items). */
+    val items: GenItems? = null,
     val target_count: Int = 0,
     val started_at: Long? = null,
     val ready: Int = 0,
@@ -636,32 +845,6 @@ data class SceneUnit(
     val image: ImageSection? = null,
     val video: VideoSection? = null
 )
-
-// ======================================================
-// Cover Data (from cover.json)
-// ======================================================
-
-data class CoverData(
-    val scene_id: String? = null,
-    val scene_title: String? = null,
-    val type: String? = null,
-    val style: String? = null,
-    val title: String? = null,
-    val author: String? = null,
-    val participants: List<String>? = null,
-    val audio: AudioConfig? = null,
-    val units: List<SceneUnit>? = null
-)
-
-// N3: chapterIndex()/sceneIndex() removed — the scene's 1-based number now comes
-// from the server-computed Scene.display_index. This reads that field instead of
-// re-deriving it by iterating the book on the client.
-fun BookData.sceneDisplayIndex(chapterId: String?, sceneId: String?): Int {
-    if (chapterId == null || sceneId == null) return 0
-    val ch = chapters?.firstOrNull { it.chapter_id == chapterId } ?: return 0
-    val sc = ch.scenes?.firstOrNull { it.scene_id == sceneId } ?: return 0
-    return sc.display_index ?: 0
-}
 
 fun BookData.unitIndex(chapterId: String?, sceneId: String?, unitOffset: Int): Int {
     if (chapterId == null || sceneId == null) return 0

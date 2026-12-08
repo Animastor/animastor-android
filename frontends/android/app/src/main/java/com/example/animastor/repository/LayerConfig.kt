@@ -38,40 +38,72 @@ data class LayerConfigUpdate(
 )
 
 /**
- * Scene readiness status — returns audio/video/image ready flags for a scene.
- */
-data class SceneStatusResponse(
-    val book_id: String? = null,
-    val chapter_id: String? = null,
-    val scene_id: String? = null,
-    val build_id: String? = null,
-    val scene_type: String? = null,
-    val audio_ready: Boolean = false,
-    val video_ready: Boolean = false,
-    val image_ready: Boolean = false,
-    // Content version of the scene video (file mtime on the backend). build_id
-    // is immutable per book and regeneration replaces video in place (same URL,
-    // new bytes) — this version goes into the video URL (?v=) so the disk cache
-    // key changes exactly when the content changes. 0 = no video / legacy backend.
-    val video_version: Long = 0
-)
-
-/**
- * Reference to a scene in the book — used by PlaybackViewModel for scene-based playback.
+ * One PLAYABLE element of the player queue (VBOOK_V5_API.md §4.1): a playable
+ * item of GET /playback-queue. Identity = the generation pair
+ * (`chapterId`/`sceneId`: a page is `_pages` / page_id). Media URLs are the
+ * server's versioned URLs — the player never builds a media URL or decides
+ * readiness itself.
  */
 data class SceneRef(
     val chapterId: String?,
     val sceneId: String?,
-    val sceneType: String? = null
+    /** page | scene */
+    val kind: String? = null,
+    /** Index of the element in the playback order (navigation / position). */
+    val index: Int = 0,
+    val label: String? = null,
+    /** Ready audio (versioned URL) — null: no ready audio. */
+    val audioUrl: String? = null,
+    /** Versioned storyboard URL of a scene. */
+    val storyboardUrl: String? = null,
+    /** Ready whole-scene video (versioned URL). */
+    val videoUrl: String? = null,
+    /** Ready page picture (versioned URL); null → curtains (решение 15). */
+    val imageUrl: String? = null,
+    /** Exact duration (ready audio) or the page hold — the server's number. */
+    val durationSec: Double? = null
 )
 
+/** Readiness counters of one layer (state → count). */
+data class ReadinessCounts(
+    val ready: Int = 0,
+    val stale: Int = 0,
+    val pending: Int = 0,
+    val missing: Int = 0,
+    val placeholder: Int = 0,
+    val none: Int = 0
+)
+
+data class AssetsStates(
+    val audio: ReadinessCounts = ReadinessCounts(),
+    val image: ReadinessCounts = ReadinessCounts(),
+    val video: ReadinessCounts = ReadinessCounts()
+)
+
+data class AssetsScenes(
+    val total: Int = 0,
+    val audio_ready: Int = 0,
+    val image_ready: Int = 0,
+    val video_ready: Int = 0
+)
+
+data class AssetsPages(
+    val total: Int = 0,
+    val audio_total: Int = 0,
+    val audio_ready: Int = 0,
+    val image_ready: Int = 0
+)
+
+/** GET /book/:id/assets-state — VBook 5 (§4.5): counters from the one readiness. */
 data class AssetsStateResponse(
     val book_id: String? = null,
     val scope: String? = null,
-    val total_chunks: Int = 0,
+    val total: Int = 0,
     val audio_ready: Int = 0,
     val image_ready: Int = 0,
     val video_ready: Int = 0,
+    /** Elements whose audio is only the placeholder silence — NOT ready. */
+    val audio_placeholder: Int = 0,
     val has_audio: Boolean = false,
     val has_image: Boolean = false,
     val has_video: Boolean = false,
@@ -81,7 +113,6 @@ data class AssetsStateResponse(
     val has_assets: Boolean = false,
     val scope_total: Int = 0,
     val scope_audio_ready: Int = 0,
-    val scope_audio_ready_real: Int = 0,
     val scope_image_ready: Int = 0,
     val scope_video_ready: Int = 0,
     val scope_all_audio_ready: Boolean = false,
@@ -89,23 +120,8 @@ data class AssetsStateResponse(
     val scope_all_video_ready: Boolean = false,
     val scope_iu_total: Int = 0,
     val scope_iu_ready: Int = 0,
-    val cover_iu_total: Int = 0,
-    val cover_iu_ready: Int = 0,
-    val audio_error: Int = 0,
-    val image_error: Int = 0,
-    val video_error: Int = 0,
-    val cover_needs_generation: Boolean = false
+    val states: AssetsStates? = null,
+    val scenes: AssetsScenes? = null,
+    val pages: AssetsPages? = null
 )
 
-// ======================================================
-// TXT Import / Lazy Book Request Models
-// ======================================================
-
-data class LazyParseRequest(
-    val windowSize: Int? = null
-)
-
-data class LazyParseToRequest(
-    val chapterIndex: Int,
-    val windowSize: Int? = null
-)

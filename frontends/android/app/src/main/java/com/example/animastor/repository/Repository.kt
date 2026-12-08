@@ -23,137 +23,41 @@ class Repository(
 
     private val cache = LruCache<String, ByteArray>(50 * 1024 * 1024)
     private val storyboardCache = LruCache<String, StoryboardResponse>(500)
-    private val chunkCache = LruCache<String, ChunkResponse>(500)
     private val diskCache: SimpleDiskCache? = diskCache
 
     /**
-     * Get chunk metadata. Caches by chunk ID AND build ID so that when
-     * a new generation completes (new buildId), the stale placeholder
-     * metadata is not served from cache — the app will re-fetch and
-     * discover audio_ready=true, avoiding silent playback.
-     *
-     * If audio_status transitions from 'placeholder' to 'ready', the
-     * audio cache (in-memory + disk) is invalidated so getChunkAudio /
-     * getSceneAudio fetch the real TTS audio instead of stale silence.
+     * VBook 5 media by its VERSIONED URL (VBOOK_V5_API.md §1): the cache key is
+     * the full server URL with `?v=`. A regenerated element gets a new version
+     * → a new URL → a cache miss → the new file; older versions of the same
+     * path are evicted on write, so stale blobs never pile up. The client never
+     * builds a media URL and never decides readiness.
      */
-    suspend fun getChunk(id: String, buildId: String = ""): ChunkResponse {
-        val cacheKey = "${id}_${buildId}"
-        val cached = chunkCache.get(cacheKey)
-        
-        // Try cache first, but ensure we don't serve stale placeholder metadata
-        // during active generation (audio_status='placeholder' means real TTS
-        // hasn't arrived yet — poll backend for the real status).
-        if (cached != null && cached.audio_status != "placeholder") {
-            Log.d("Repo", "getChunk $id: mem HIT")
-            return cached
-        }
-        
-        val result = api.getChunk(id)
-        
-        // Only cache if status is stable (not placeholder)
-        if (result.audio_status != "placeholder") {
-            chunkCache.put(cacheKey, result)
-        }
-        
-        // Detect placeholder→ready transition and invalidate audio cache
-        if (result.audio_status == "ready" && cached?.audio_status == "placeholder") {
-            // Invalidate chunk audio cache (used by PlaybackViewModel.fetchSceneData)
-            val audioMemKey = "audio_${id}_${buildId}"
-            cache.remove(audioMemKey)
-            val diskKey = "${buildId}_$id"
-            diskCache?.remove(diskKey, "audio")
-            // Invalidate scene audio cache (used by EditFragment)
-            val bookId = id.substringBeforeLast('_').substringBeforeLast('_').substringBeforeLast('_')
-            result.chapter_id?.let { ch ->
-                result.scene_id?.let { sc ->
-                    val sceneKey = "sceneaudio_${bookId}_${ch}_${sc}_${buildId}"
-                    cache.remove(sceneKey)
-                }
-            }
-            Log.i("Repo", "getChunk $id: audio placeholder→ready, cleared audio cache")
-        }
-        
-        Log.d("Repo", "getChunk $id: audio=${result.audio_ready}(${result.audio_status}) img=${result.image_ready} video=${result.video_ready}")
-        return result
-    }
-
-    suspend fun getChunkAudio(id: String, buildId: String = ""): ByteArray {
-        val cacheKey = "audio_${id}_${buildId}"
-        cache.get(cacheKey)?.let { Log.d("Repo", "getChunkAudio $id: mem HIT"); return it }
-        val diskKey = "${buildId}_$id"
-        diskCache?.getFile(diskKey, "audio")?.let { f ->
+    suspend fun getMediaByUrl(url: String, type: String = "audio"): ByteArray {
+        val memKey = "url:$url"
+        cache.get(memKey)?.let { return it }
+        val diskKey = "url:$url"
+        diskCache?.getFile(diskKey, type)?.let { f ->
             val bytes = f.readBytes()
-            cache.put(cacheKey, bytes)
-            Log.d("Repo", "getChunkAudio $id: disk HIT")
+            cache.put(memKey, bytes)
             return bytes
         }
-        Log.d("Repo", "getChunkAudio $id: fetching")
-        return runCatching {
-            val body = api.getChunkAudio(id)
-            val bytes = body.bytes()
-            cache.put(cacheKey, bytes)
-            diskCache?.put(diskKey, "audio", bytes, "mp3")
-            Log.i("Repo", "getChunkAudio $id: ${bytes.size} bytes")
-            bytes
-        }.getOrElse {
-            Log.e("Repo", "getChunkAudio $id FAILED: ${it.message}")
-            throw IOException("Failed to fetch audio for chunk $id")
+        val ext = when (type) {
+            "audio" -> "mp3"
+            "video" -> "mp4"
+            else -> "png"
         }
+        val bytes = api.getMediaByUrl(url).bytes()
+        cache.put(memKey, bytes)
+        // Only the current version of this path is kept.
+        diskCache?.removeByPrefix(type, sanitizedMediaPath(url) + "_")
+        diskCache?.put(diskKey, type, bytes, ext)
+        return bytes
     }
 
-    suspend fun getChunkImage(id: String, buildId: String = ""): ByteArray {
-        val cacheKey = "image_${id}_${buildId}"
-        cache.get(cacheKey)?.let { Log.d("Repo", "getChunkImage $id: mem HIT"); return it }
-        val diskKey = "${buildId}_$id"
-        diskCache?.getFile(diskKey, "image")?.let { f ->
-            val bytes = f.readBytes()
-            cache.put(cacheKey, bytes)
-            Log.d("Repo", "getChunkImage $id: disk HIT")
-            return bytes
-        }
-        Log.d("Repo", "getChunkImage $id: fetching")
-        return runCatching {
-            val body = api.getChunkImage(id)
-            val bytes = body.bytes()
-            cache.put(cacheKey, bytes)
-            diskCache?.put(diskKey, "image", bytes, "png")
-            Log.i("Repo", "getChunkImage $id: ${bytes.size} bytes")
-            bytes
-        }.getOrElse {
-            Log.e("Repo", "getChunkImage $id FAILED: ${it.message}")
-            throw IOException("Failed to fetch image for chunk $id")
-        }
-    }
-
-    suspend fun getChunkVideo(id: String, buildId: String = ""): ByteArray {
-        val cacheKey = "video_${id}_${buildId}"
-        cache.get(cacheKey)?.let { return it }
-        val diskKey = "${buildId}_$id"
-        diskCache?.getFile(diskKey, "video")?.let { f ->
-            val bytes = f.readBytes()
-            cache.put(cacheKey, bytes)
-            Log.d("Repo", "getChunkVideo $id: disk HIT")
-            return bytes
-        }
-        return runCatching {
-            val body = api.getChunkVideo(id)
-            val bytes = body.bytes()
-            cache.put(cacheKey, bytes)
-            diskCache?.put(diskKey, "video", bytes, "mp4")
-            Log.i("Repo", "getChunkVideo $id: ${bytes.size} bytes")
-            bytes
-        }.getOrElse { throw IOException("Failed to fetch video for chunk $id") }
-    }
-
-    suspend fun getChunkStoryboard(id: String): StoryboardResponse {
-        storyboardCache.get(id)?.let {
-            Log.d("Repo", "getChunkStoryboard $id: mem HIT")
-            return it
-        }
-        Log.d("Repo", "getChunkStoryboard $id: fetching")
-        val result = api.getChunkStoryboard(id)
-        storyboardCache.put(id, result)
-        return result
+    /** The URL without its query, reduced the way SimpleDiskCache sanitizes keys. */
+    private fun sanitizedMediaPath(url: String): String {
+        val path = url.substringBefore('?')
+        return path.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     }
 
     suspend fun getIuImage(bookId: String, chapterId: String, sceneId: String, iuId: String, buildId: String): ByteArray {
@@ -204,14 +108,44 @@ class Repository(
         return api.getBook(bookId)
     }
 
-    suspend fun getCover(bookId: String): CoverData? {
-        Log.d("Repo", "getCover: $bookId")
-        return runCatching {
-            api.getBookCover(bookId)
-        }.getOrElse { e ->
-            Log.w("Repo", "getCover failed: ${e.message}")
-            null
-        }
+    /** GET /book/:id/playback-queue — the ONLY source of the player queue. */
+    suspend fun getPlaybackQueue(bookId: String): PlaybackQueue {
+        Log.d("Repo", "getPlaybackQueue: $bookId")
+        return api.getPlaybackQueue(bookId)
+    }
+
+    /** PATCH /book/:id/pages/:pageId {fields} — the page panel (§3). */
+    suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, @JvmSuppressWildcards Any?>): PatchPageResponse {
+        Log.d("Repo", "patchPage: $bookId/$pageId keys=${fields.keys}")
+        val res = api.patchPage(bookId, pageId, mapOf("fields" to fields))
+        notifyBookChanged(bookId)
+        return res
+    }
+
+    /** POST /book/:id/cover {title, author?} — 409 cover_exists, 400 title_required. */
+    suspend fun addCover(bookId: String, title: String, author: String?): AddCoverResponse {
+        Log.d("Repo", "addCover: $bookId")
+        val body = mutableMapOf<String, Any?>("title" to title)
+        if (!author.isNullOrBlank()) body["author"] = author
+        val res = api.addCover(bookId, body)
+        notifyBookChanged(bookId)
+        return res
+    }
+
+    /** DELETE /book/:id/cover — files go with the page; an incomplete cleanup is reported. */
+    suspend fun deleteCover(bookId: String): DeleteCoverResponse {
+        Log.d("Repo", "deleteCover: $bookId")
+        val res = api.deleteCover(bookId)
+        notifyBookChanged(bookId)
+        return res
+    }
+
+    /** POST /book/:id/chapters/:chapterId/title-page/rebuild — only by this explicit action. */
+    suspend fun rebuildTitlePage(bookId: String, chapterId: String): RebuildTitlePageResponse {
+        Log.d("Repo", "rebuildTitlePage: $bookId/$chapterId")
+        val res = api.rebuildTitlePage(bookId, chapterId)
+        notifyBookChanged(bookId)
+        return res
     }
 
     suspend fun updateBook(bookId: String, bookData: BookData) {
@@ -461,7 +395,6 @@ class Repository(
     fun clearCache() {
         cache.evictAll()
         storyboardCache.evictAll()
-        chunkCache.evictAll()
         diskCache?.evictAll()
     }
 
@@ -481,7 +414,6 @@ class Repository(
      */
     fun clearBookJsonCaches() {
         storyboardCache.evictAll()
-        chunkCache.evictAll()
     }
 
     /**
@@ -536,6 +468,16 @@ class Repository(
         return api.cancelWorker(bookId, CancelWorkerRequest(type = type, task_id = taskId))
     }
 
+    /** VBook 5: the scene storyboard by the queue's versioned URL, cached by
+     *  that URL (a new version is a new key). */
+    suspend fun getStoryboardByUrl(url: String): StoryboardResponse {
+        val key = "url:$url"
+        storyboardCache.get(key)?.let { return it }
+        val result = api.getStoryboardByUrl(url)
+        storyboardCache.put(key, result)
+        return result
+    }
+
     suspend fun getSceneStoryboard(bookId: String, chapterId: String, sceneId: String, buildId: String): StoryboardResponse {
         val cacheKey = "scene_sb_${bookId}_${chapterId}_${sceneId}_${buildId}"
         storyboardCache.get(cacheKey)?.let {
@@ -562,10 +504,6 @@ class Repository(
         cache.put(cacheKey, bytes)
         diskCache?.put(dk, "video", bytes, "mp4")
         return bytes
-    }
-
-    suspend fun getSceneStatus(bookId: String, chapterId: String, sceneId: String, buildId: String): SceneStatusResponse {
-        return api.getSceneStatus(bookId, chapterId, sceneId, buildId)
     }
 
     suspend fun getSceneAudio(bookId: String, chapterId: String, sceneId: String, buildId: String): ByteArray {
@@ -716,16 +654,6 @@ class Repository(
     suspend fun getChaptersSummary(bookId: String): ChaptersSummary {
         Log.d("Repo", "getChaptersSummary: $bookId")
         return api.getChaptersSummary(bookId)
-    }
-
-    suspend fun lazyParse(bookId: String, windowSize: Int? = null): LazyParseResponse {
-        Log.i("Repo", "lazyParse: $bookId windowSize=$windowSize")
-        return api.lazyParse(bookId, if (windowSize != null) LazyParseRequest(windowSize) else null)
-    }
-
-    suspend fun lazyParseTo(bookId: String, chapterIndex: Int, windowSize: Int? = null): LazyParseToResponse {
-        Log.i("Repo", "lazyParseTo: $bookId chapter=$chapterIndex windowSize=$windowSize")
-        return api.lazyParseTo(bookId, LazyParseToRequest(chapterIndex = chapterIndex, windowSize = windowSize))
     }
 
     suspend fun getSourceText(bookId: String): String {
