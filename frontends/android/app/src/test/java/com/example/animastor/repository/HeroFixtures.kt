@@ -42,13 +42,13 @@ object HeroFixtures {
 
     /** ch-1 nothing, ch-2 «coat» for the chapter with one scene back to base, ch-3 one scene with «beard». */
     val chaptersJson = """
-    [{"chapter_id":"ch-000001","chapter_title":"Пролог","display_number":1,"scenes":[{"scene_id":"sc-000011","display_index":1,"participants":["yura"]}]},
-     {"chapter_id":"ch-000002","chapter_title":"","display_number":2,"looks":{"yura":"coat"},"scenes":[
-        {"scene_id":"sc-000021","display_index":1,"participants":["yura"]},
-        {"scene_id":"sc-000022","display_index":2,"scene_title":"Дома","participants":["yura"],"looks":{"yura":"base"}},
-        {"scene_id":"sc-000023","display_index":3,"participants":["shop_women"]}]},
-     {"chapter_id":"ch-000003","chapter_title":"Зима","display_number":3,"scenes":[
-        {"scene_id":"sc-000031","display_index":1,"participants":["yura"],"looks":{"yura":"beard"},"look_patch":{"yura":{"video_tokens":["man","beard","scarf"]}}}]}]
+    [{"chapter_id":"ch-000001","label":"Глава","title":"Пролог","display_label":"Пролог","scenes":[{"scene_id":"sc-000011","display_label":"Сцена 1","participants":["yura"]}]},
+     {"chapter_id":"ch-000002","label":"Глава","title":"","display_label":"Глава 2","looks":{"yura":"coat"},"scenes":[
+        {"scene_id":"sc-000021","display_label":"Сцена 1","participants":["yura"]},
+        {"scene_id":"sc-000022","display_label":"Сцена 2","scene_title":"Дома","participants":["yura"],"looks":{"yura":"base"}},
+        {"scene_id":"sc-000023","display_label":"Сцена 3","participants":["shop_women"]}]},
+     {"chapter_id":"ch-000003","label":"Глава","title":"Зима","display_label":"Зима","scenes":[
+        {"scene_id":"sc-000031","display_label":"Сцена 1","participants":["yura"],"looks":{"yura":"beard"},"look_patch":{"yura":{"video_tokens":["man","beard","scarf"]}}}]}]
     """.trimIndent()
 
     fun hero(json: String): Hero = HeroModel.parseHero(JsonParser.parseString(json))!!
