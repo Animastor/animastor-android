@@ -11,6 +11,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
@@ -466,15 +467,17 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             }
             unsupportedBook = null
             if (viewModel.bookId != bookId) return@launch
-            val chs = bd.chapters ?: emptyList()
-            val firstCh = chs.firstOrNull()
-            val firstSc = firstCh?.scenes?.firstOrNull()
+            bookData = bd
+            chapters = bd.chapters ?: emptyList()
             setSaveLoading(busy = false)
-            if (firstCh != null && firstSc != null) {
+            // VBook 5: the editor opens on the first element of playback_order
+            // (the cover page of a fresh v5 book), never on a guessed chapter.
+            val first = bd.firstElementPosition()
+            if (first != null) {
                 SharedPositionManager.navigateTo(
-                    chapterId = firstCh.chapter_id,
-                    sceneId = firstSc.scene_id,
-                    unitId = firstSc.units?.firstOrNull()?.id,
+                    chapterId = first.first,
+                    sceneId = first.second,
+                    unitId = null,
                     chunkId = null,
                     unitIndex = 0
                 )
@@ -548,33 +551,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun updatePositionLabel() {
         if (binding == null) return
         val pos = SharedPositionManager.current.value
-        val ch = chapters.getOrNull(currentChIndex)
         val sc = currentScene()
-        val totalUnits = sc?.units?.size ?: 0
-        val isSpecial = ch?.is_special == true
-        val chTitle = ch?.chapter_title?.takeIf { it.isNotBlank() }
-        val scTitle = sc?.scene_title?.takeIf { it.isNotBlank() }
-        val chLabel = if (isSpecial) {
-            chTitle ?: (ch?.type?.replaceFirstChar { it.uppercase() } ?: "—")
-        } else if (chTitle != null) {
-            chTitle
-        } else if (ch?.display_number != null) {
-            "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-        } else "—"
-        val scNum = sc?.display_index ?: (currentScIndex + 1)
-        val scLabel = if (sc != null) "${getString(R.string.navigate_scene)} $scNum" else "—"
-        val unitLabel = if (totalUnits > 0) "${getString(R.string.navigate_unit)} ${pos.unitIndex + 1}" else pos.formatUnitLabel()
-        val fullLabel = if (isSpecial) {
-            if (scTitle != null) "$chLabel / $scLabel — $scTitle / $unitLabel"
-            else "$chLabel / $scLabel / $unitLabel"
-        } else if (chTitle != null && scTitle != null) {
-            // chTitle already in chLabel, use chLabel directly
-            "$chLabel / $scLabel — $scTitle / $unitLabel"
-        } else if (scTitle != null) {
-            "$chLabel / $scLabel — $scTitle / $unitLabel"
-        } else {
-            "$chLabel / $scLabel / $unitLabel"
-        }
+        val totalUnits = if (pos.chapterId == PAGES_CHAPTER) 0 else sc?.units?.size ?: 0
+        // Server labels only (VBook 5) — web parity with positionCaption().
+        val uIdx = bookData?.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex) ?: 0
+        val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else null
+        val fullLabel = bookData?.positionLabels(pos.chapterId, pos.sceneId)
+            ?.let { formatPositionLabel(it, unitLabel) }
+            .orEmpty()
+            .ifBlank { getString(R.string.navigate_no_position) }
         positionLabel()?.text = fullLabel
         val uc = unitCount()
         uc?.text = getString(R.string.navigate_units_count, totalUnits)
@@ -888,16 +873,13 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private data class StructureParentOption(val id: String, val label: String)
 
     private fun chapterOptions(): List<StructureParentOption> =
-        chapters.mapIndexed { i, ch ->
+        chapters.map { ch ->
             StructureParentOption(
                 id = ch.chapter_id ?: "",
-                label = if (ch.is_special) {
-                    ch.chapter_title ?: (ch.chapter_id ?: "")
-                } else {
-                    val n = ch.display_number ?: (i + 1)
-                    val t = ch.chapter_title?.takeIf { it.isNotBlank() } ?: (ch.chapter_id ?: "")
-                    getString(R.string.structure_chapter_option, n, t)
-                }
+                // The server's display_label («Глава первая — Утро») — nothing numbered here.
+                label = ch.display_label?.takeIf { it.isNotBlank() }
+                    ?: ch.title?.takeIf { it.isNotBlank() }
+                    ?: (ch.chapter_id ?: "")
             )
         }
 
@@ -1555,6 +1537,17 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 binding?.saveButton?.visibility = View.GONE
                 return
             }
+            // A page (cover / part title / epigraph / chapter title) is edited
+            // by its own panel (PATCH /pages/:pageId) — no scene/unit tabs.
+            val pos = SharedPositionManager.current.value
+            if (pos.chapterId == PAGES_CHAPTER) {
+                binding?.tabContainer?.visibility = View.GONE
+                binding?.saveButton?.visibility = View.GONE
+                binding?.entityAddButton?.visibility = View.GONE
+                buildPagePanel(frame, pos.sceneId)
+                return
+            }
+            binding?.tabContainer?.visibility = View.VISIBLE
             // The hero card saves itself; the editor button has nothing to send there.
             binding?.saveButton?.visibility = if (tab == HEROES_TAB) View.GONE else View.VISIBLE
             when (tab) {
@@ -1956,14 +1949,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         parent.addView(card)
     }
 
-    /** «Глава 2 · сцена 3» for a scene link. */
+    /** «Глава первая — Утро · Сцена 2» for a scene link (server labels). */
     private fun sceneLinkLabel(chapterId: String, sceneId: String): String {
-        val ctx = requireContext()
-        val ci = chapters.indexOfFirst { it.chapter_id == chapterId }
-        val ch = chapters.getOrNull(ci) ?: return "$chapterId · $sceneId"
-        val si = (ch.scenes ?: emptyList()).indexOfFirst { it.scene_id == sceneId }
-        val sc = ch.scenes?.getOrNull(si) ?: return "$chapterId · $sceneId"
-        return ctx.heroStr("look_place_chapter", ch.display_number ?: (ci + 1)) + " · " + ctx.heroStr("look_place_scene", sc.display_index ?: (si + 1))
+        val ch = chapters.firstOrNull { it.chapter_id == chapterId } ?: return "$chapterId · $sceneId"
+        val sc = ch.scenes?.firstOrNull { it.scene_id == sceneId } ?: return "$chapterId · $sceneId"
+        val chapter = ch.display_label?.takeIf { it.isNotBlank() } ?: ch.title ?: chapterId
+        return "$chapter · ${sc.display_label?.takeIf { it.isNotBlank() } ?: sceneId}"
     }
 
     /**
@@ -2226,7 +2217,190 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         if (!fieldValues.containsKey(voiceKey)) fieldValues[voiceKey] = narrationVoice
         ll.addView(inputCard(ctx, getString(R.string.field_narrator_instruction), fieldValues[voiceKey] ?: "", false, storeKey = voiceKey))
 
+        // ── Section: Book cover (VBOOK_V5_API.md §3) ──
+        ll.addView(sectionLabel(ctx, getString(R.string.cover_section)))
+        ll.addView(coverActionsCard(ctx))
+
         parent.addView(ll)
+    }
+
+    /** Cover status + «Добавить / Удалить обложку» (server owns the page and its files). */
+    private fun coverActionsCard(ctx: Context): View {
+        val card = MaterialCardView(ctx).apply {
+            radius = 12f
+            cardElevation = 0f
+            setCardBackgroundColor(MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSurfaceVariant, 0))
+        }
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 12, 16, 12)
+        }
+        val cover = bookData?.book?.cover
+        col.addView(TextView(ctx).apply {
+            text = cover?.display_label?.takeIf { it.isNotBlank() }
+                ?: getString(if (cover != null) R.string.cover_open else R.string.cover_add)
+            textSize = 13f
+            setTextColor(MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0))
+        })
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        if (cover != null) {
+            row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+                text = getString(R.string.cover_open)
+                setOnClickListener { openPageEditor(cover.page_id) }
+            })
+            row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+                text = getString(R.string.cover_delete)
+                setOnClickListener { confirmDeleteCover() }
+            })
+        } else {
+            row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+                text = getString(R.string.cover_add)
+                setOnClickListener { showAddCoverDialog() }
+            })
+        }
+        col.addView(row)
+        card.addView(col)
+        return card
+    }
+
+    /** The page panel: the server's page fields, its editor and the cover actions. */
+    private fun buildPagePanel(parent: ViewGroup, pageId: String?) {
+        val ctx = parent.context
+        val bd = bookData ?: return
+        val page = bd.findPage(pageId)
+        val ll = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, 8)
+        }
+        ll.addView(sectionLabel(ctx, page?.display_label?.takeIf { it.isNotBlank() } ?: getString(R.string.page_editor_title)))
+        if (!pageEditorAvailable(page) || page == null) {
+            ll.addView(readOnlyCard(ctx, "page_id", pageId ?: "—"))
+            parent.addView(ll)
+            return
+        }
+        ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+            text = getString(R.string.page_editor_title)
+            setOnClickListener { openPageEditor(page.page_id) }
+        })
+        if (page.kind == "cover") {
+            ll.addView(coverActionsCard(ctx))
+        }
+        parent.addView(ll)
+    }
+
+    private fun openPageEditor(pageId: String) {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        val page = bookData?.findPage(pageId) ?: return
+        PageEditorDialog.show(
+            context = requireContext(),
+            lifecycleOwner = viewLifecycleOwner,
+            repository = viewModel.repository,
+            bookId = bookId,
+            page = page,
+            onSaved = {
+                // The server decides what became stale: re-read the book.
+                loadAndSync(SharedPositionManager.current.value)
+            }
+        )
+    }
+
+    private fun showAddCoverDialog() {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        val ctx = requireContext()
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 8, 20, 8)
+        }
+        val titleEt = TextInputEditText(ctx).apply {
+            hint = getString(R.string.cover_field_title)
+            setText(bookData?.book?.title ?: "")
+        }
+        val authorEt = TextInputEditText(ctx).apply {
+            hint = getString(R.string.cover_field_author)
+            setText(bookData?.book?.author ?: "")
+        }
+        col.addView(titleEt)
+        col.addView(authorEt)
+        val dialog = android.app.AlertDialog.Builder(ctx)
+            .setTitle(R.string.cover_add)
+            .setView(col)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.edit_save, null)
+            .create()
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val title = titleEt.text?.toString()?.trim().orEmpty()
+            if (coverTitleMissing(title)) {
+                Toast.makeText(ctx, R.string.cover_title_required, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    viewModel.repository.addCover(bookId, title, authorEt.text?.toString()?.trim())
+                    dialog.dismiss()
+                    Toast.makeText(ctx, R.string.edit_saved, Toast.LENGTH_SHORT).show()
+                    loadAndSync(SharedPositionManager.current.value)
+                } catch (e: Exception) {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                    val message = if (e.message?.contains("cover_exists") == true) getString(R.string.cover_exists)
+                    else e.message ?: e.javaClass.simpleName
+                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteCover() {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        android.app.AlertDialog.Builder(requireContext())
+            .setTitle(R.string.cover_delete)
+            .setMessage(R.string.cover_delete_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.cover_delete) { _, _ ->
+                lifecycleScope.launch {
+                    try {
+                        val res = viewModel.repository.deleteCover(bookId)
+                        val cleanup = res.cleanup
+                        if (cleanup != null && !cleanup.complete) {
+                            Toast.makeText(
+                                requireContext(),
+                                getString(R.string.cover_cleanup_incomplete, cleanup.failed_steps?.joinToString(", ").orEmpty()),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        SharedPositionManager.navigateTo(chapterId = null, sceneId = null)
+                        loadAndSync(SharedPositionManager.current.value)
+                    } catch (e: Exception) {
+                        Toast.makeText(requireContext(), e.message ?: e.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /** «Пересобрать титул» — the only action that replaces a manual title page (§3). */
+    private fun confirmRebuildTitlePage() {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        val chapterId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
+        android.app.AlertDialog.Builder(requireContext())
+            .setTitle(R.string.title_page_rebuild)
+            .setMessage(R.string.title_page_rebuild_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.title_page_rebuild) { _, _ ->
+                lifecycleScope.launch {
+                    try {
+                        viewModel.repository.rebuildTitlePage(bookId, chapterId)
+                        Toast.makeText(requireContext(), R.string.title_page_rebuilt, Toast.LENGTH_SHORT).show()
+                        loadAndSync(SharedPositionManager.current.value)
+                    } catch (e: Exception) {
+                        val message = if (e.message?.contains("no_title_page") == true) getString(R.string.title_page_none)
+                        else e.message ?: e.javaClass.simpleName
+                        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun scrollTabs(direction: Int) {
@@ -2288,9 +2462,16 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 val chId = ch.chapter_id ?: return@entityCardHead
                 showDeleteStructureConfirm(StructureKind.CHAPTER, chId, null, chId)
             })
+            // VBook 5: the stored field is `title` (web parity); the form key stays `chapter_title`.
             val chTitleKey = "chapter_title"
-            if (!fieldValues.containsKey(chTitleKey)) fieldValues[chTitleKey] = ch.chapter_title ?: ""
+            if (!fieldValues.containsKey(chTitleKey)) fieldValues[chTitleKey] = ch.title ?: ""
             ll.addView(inputCard(ctx, fieldLabel(chTitleKey), fieldValues[chTitleKey] ?: "", false, storeKey = chTitleKey))
+            // The title page is rebuilt only by this explicit action (§3): renaming
+            // the chapter never touches a manually edited title page.
+            ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+                text = getString(R.string.title_page_rebuild)
+                setOnClickListener { confirmRebuildTitlePage() }
+            })
         }
 
         parent.addView(ll)
@@ -2902,7 +3083,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     }
 
                     if (chapterTitleValue != null) {
-                        patchBody["chapter_title"] = chapterTitleValue
+                        // Contract §3: the chapter name is the `title` field.
+                        patchBody["title"] = chapterTitleValue
                     }
 
                     viewModel.repository.patchScene(bookId, chapterId, sceneId, patchBody)
