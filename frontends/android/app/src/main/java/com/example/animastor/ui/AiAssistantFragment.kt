@@ -36,6 +36,8 @@ import com.example.animastor.repository.resolveLanguage
 import com.example.animastor.repository.AiChatStream
 import com.example.animastor.repository.AiChatStream.sourceBadgeKey
 import com.example.animastor.repository.AiChatStream.streamErrorKey
+import com.example.animastor.repository.formatPositionLabel
+import com.example.animastor.repository.positionLabels
 import com.example.animastor.repository.unitIndex
 import com.example.animastor.network.AiChatSseClient
 import com.example.animastor.network.RetrofitClient
@@ -268,42 +270,16 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
             positionLabel()?.text = ""
             return
         }
-        if (pos.chapterId != null && bookData != null) {
-            val ch = bookData?.chapters?.firstOrNull { it.chapter_id == pos.chapterId }
-            val sc = ch?.scenes?.firstOrNull { it.scene_id == pos.sceneId }
-            val scIdx = sc?.display_index ?: 0
-            val isSpecial = ch?.is_special == true
-                val uIdx = bookData?.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex) ?: 0
-                val chTitle = ch?.chapter_title?.takeIf { it.isNotBlank() }
-                val scTitle = sc?.scene_title?.takeIf { it.isNotBlank() }
-                val chLabel = if (isSpecial) {
-                    chTitle ?: (ch?.type?.replaceFirstChar { it.uppercase() } ?: "")
-                } else if (chTitle != null) {
-                    chTitle
-                } else if (ch?.display_number != null) {
-                    "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                } else {
-                    ""
-                }
-                val scLabel = if (scIdx > 0) "${getString(R.string.navigate_scene)} $scIdx" else ""
-                val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else ""
-                if (chLabel.isEmpty() && scLabel.isEmpty()) {
-                    positionLabel()?.text = getString(R.string.navigate_no_position)
-                    return
-                }
-                val fullLabel = if (isSpecial) {
-                    if (scTitle != null) "$chLabel / $scLabel — $scTitle / $unitLabel"
-                    else "$chLabel / $scLabel / $unitLabel"
-                } else if (chTitle != null && scTitle != null) {
-                    // chTitle already in chLabel, use chLabel directly
-                    "$chLabel / $scLabel — $scTitle / $unitLabel"
-                } else if (scTitle != null) {
-                    "$chLabel / $scLabel — $scTitle / $unitLabel"
-                } else {
-                    "$chLabel / $scLabel / $unitLabel"
-                }
-                positionLabel()?.text = fullLabel
-                return
+        val bd = bookData
+        if (pos.chapterId != null && bd != null) {
+            // Server labels only (VBook 5): a page → its display_label; a scene →
+            // the chapter display_label / the scene display_label — title / «Юнит N».
+            val labels = bd.positionLabels(pos.chapterId, pos.sceneId)
+            val uIdx = bd.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex)
+            val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else null
+            val fullLabel = labels?.let { formatPositionLabel(it, unitLabel) }.orEmpty()
+            positionLabel()?.text = fullLabel.ifBlank { getString(R.string.navigate_no_position) }
+            return
         }
         positionLabel()?.text = getString(R.string.navigate_no_position)
     }
@@ -412,25 +388,13 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
         val bid = generateViewModel.bookId.takeIf { it.isNotBlank() }
             ?: argBookId?.takeIf { it.isNotBlank() } ?: return
         val bd = runCatching { generateViewModel.repository.getBook(bid) }.getOrNull() ?: return
+        val labels = bd.positionLabels(pos.chapterId, pos.sceneId)
         val ch = bd.chapters?.firstOrNull { it.chapter_id == pos.chapterId }
         val sc = ch?.scenes?.firstOrNull { it.scene_id == pos.sceneId }
-        val scIdx = sc?.display_index ?: 0
-        val isSpecial = ch?.is_special == true
-                val chName = if (isSpecial) {
-                    ch?.chapter_title?.takeIf { it.isNotBlank() } ?: ch?.type?.replaceFirstChar { it.uppercase() }
-                } else if (ch?.chapter_title != null) {
-                    ch.chapter_title
-                } else if (ch?.display_number != null) {
-                    "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                } else {
-                    pos.chapterId
-                }
-        val scName = if (scIdx > 0) {
-            val titleSuffix = if (sc?.scene_title != null) " — ${sc.scene_title}" else ""
-            "${getString(R.string.navigate_scene)} $scIdx$titleSuffix"
-        } else {
-            pos.sceneId ?: "?"
-        }
+        val chName = labels?.chapter ?: (labels?.scene ?: pos.chapterId ?: "?")
+        val scName = labels?.scene
+            ?.let { if (labels.sceneTitle != null) "$it — ${labels.sceneTitle}" else it }
+            ?: pos.sceneId ?: "?"
         val unit = sc?.units?.firstOrNull { it.id == pos.unitId }
         val unitDesc = if (unit != null) {
             val typeLabel = unit.type?.replaceFirstChar { it.uppercase() } ?: "Unit"
@@ -536,22 +500,12 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
                 val bookData = rawBook
                 val title = bookData.book?.title ?: bookData.manifest?.book_id ?: bookId
                 val pos = SharedPositionManager.current.value
-                val ch = bookData.chapters?.firstOrNull { it.chapter_id == pos.chapterId }
-                val sc = ch?.scenes?.firstOrNull { it.scene_id == pos.sceneId }
-                val scIdx = sc?.display_index ?: 0
+                val labels = bookData.positionLabels(pos.chapterId, pos.sceneId)
                 val uIdx = bookData.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex)
-                val isSpecial = ch?.is_special == true
-                val chTitle = ch?.chapter_title?.takeIf { it.isNotBlank() }
-                val chapterId = if (isSpecial) {
-                    chTitle ?: ch?.type?.replaceFirstChar { it.uppercase() } ?: "?"
-                } else if (chTitle != null) {
-                    chTitle
-                } else if (ch?.display_number != null) {
-                    "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                } else {
-                    pos.chapterId ?: "?"
-                }
-                val sceneId = if (scIdx > 0) "${getString(R.string.navigate_scene)} $scIdx" else pos.sceneId ?: "?"
+                val chapterId = labels?.chapter ?: labels?.scene ?: pos.chapterId ?: "?"
+                val sceneId = labels?.scene
+                    ?.let { if (labels.sceneTitle != null) "$it — ${labels.sceneTitle}" else it }
+                    ?: pos.sceneId ?: "?"
                 val iuLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else ""
                 val text = getString(R.string.ai_welcome_context, title, chapterId, sceneId, iuLabel)
                 val msg = ChatMessage(text = text, isUser = false)

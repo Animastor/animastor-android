@@ -76,8 +76,8 @@ class GeneratorButtonsTest {
             assertEquals(ch, cmd.chapterId)
             assertNull(cmd.sceneId)
         }
-        // the cover row repeats as an image command
-        assertEquals(listOf("image"), TaskStatusHelpers.retryCommandFor(TaskRowState.FAILED, "cover", "whole_book", ch, sc)!!.workerTypes)
+        // VBook 5: no cover task — a `cover` row has no repeatable command
+        assertNull(TaskStatusHelpers.retryCommandFor(TaskRowState.FAILED, "cover", "whole_book", ch, sc))
         // running / done / cancelled rows have no «Повторить» command
         for (state in listOf(TaskRowState.ACTIVE, TaskRowState.DONE, TaskRowState.CANCELLED)) {
             assertNull(TaskStatusHelpers.retryCommandFor(state, "audio", "current_chapter", ch, null))

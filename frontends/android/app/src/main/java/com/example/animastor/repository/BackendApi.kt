@@ -6,39 +6,26 @@ import retrofit2.http.*
 
 interface BackendApi {
 
+    /** VBook 5: media by the versioned URL the server returned (`?v=`), never
+     *  assembled by the client. */
+    @Streaming
+    @GET
+    suspend fun getMediaByUrl(
+        @Url url: String
+    ): ResponseBody
+
+    /** VBook 5: the scene storyboard by the queue's versioned URL (`?v=`), so a
+     *  refreshed storyboard is never served from a stale cache key. */
+    @GET
+    suspend fun getStoryboardByUrl(
+        @Url url: String
+    ): StoryboardResponse
+
     @Multipart
     @POST("/api/v1/book/import")
     suspend fun importBook(
         @Part file: MultipartBody.Part
     ): ImportResponse
-
-    @GET("/api/v1/chunk/{id}")
-    suspend fun getChunk(
-        @Path("id") id: String
-    ): ChunkResponse
-
-    @Streaming
-    @GET("/api/v1/chunk/{id}/audio")
-    suspend fun getChunkAudio(
-        @Path("id") id: String
-    ): ResponseBody
-
-    @Streaming
-    @GET("/api/v1/chunk/{id}/image")
-    suspend fun getChunkImage(
-        @Path("id") id: String
-    ): ResponseBody
-
-    @Streaming
-    @GET("/api/v1/chunk/{id}/video")
-    suspend fun getChunkVideo(
-        @Path("id") id: String
-    ): ResponseBody
-
-    @GET("/api/v1/chunk/{id}/storyboard")
-    suspend fun getChunkStoryboard(
-        @Path("id") id: String
-    ): StoryboardResponse
 
     @Streaming
     @GET("/api/v1/iu-image/{bookId}/{chapterId}/{sceneId}/{iuId}")
@@ -110,15 +97,43 @@ interface BackendApi {
     @GET("/api/v1/config")
     suspend fun getConfig(): AppConfig
 
-    @GET("/api/v1/book/{bookId}/cover")
-    suspend fun getBookCover(
-        @Path("bookId") bookId: String
-    ): CoverData
-
     @GET("/api/v1/book/{bookId}")
     suspend fun getBook(
         @Path("bookId") bookId: String
     ): BookData
+
+    // ── VBook 5 (VBOOK_V5_API.md §4): the player queue — the ONLY queue source ──
+
+    @GET("/api/v1/book/{bookId}/playback-queue")
+    suspend fun getPlaybackQueue(
+        @Path("bookId") bookId: String
+    ): PlaybackQueue
+
+    // ── VBook 5 pages and cover (VBOOK_V5_API.md §3) ──
+
+    @PATCH("/api/v1/book/{bookId}/pages/{pageId}")
+    suspend fun patchPage(
+        @Path("bookId") bookId: String,
+        @Path("pageId") pageId: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any?>
+    ): PatchPageResponse
+
+    @POST("/api/v1/book/{bookId}/cover")
+    suspend fun addCover(
+        @Path("bookId") bookId: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any?>
+    ): AddCoverResponse
+
+    @HTTP(method = "DELETE", path = "/api/v1/book/{bookId}/cover", hasBody = false)
+    suspend fun deleteCover(
+        @Path("bookId") bookId: String
+    ): DeleteCoverResponse
+
+    @POST("/api/v1/book/{bookId}/chapters/{chapterId}/title-page/rebuild")
+    suspend fun rebuildTitlePage(
+        @Path("bookId") bookId: String,
+        @Path("chapterId") chapterId: String
+    ): RebuildTitlePageResponse
 
     @PUT("/api/v1/book/{bookId}")
     suspend fun updateBook(
@@ -349,14 +364,6 @@ interface BackendApi {
         @Query("build_id") buildId: String
     ): ResponseBody
 
-    @GET("/api/v1/scene/{bookId}/{chapterId}/{sceneId}/status")
-    suspend fun getSceneStatus(
-        @Path("bookId") bookId: String,
-        @Path("chapterId") chapterId: String,
-        @Path("sceneId") sceneId: String,
-        @Query("build_id") buildId: String
-    ): SceneStatusResponse
-
     @GET("/api/v1/scene/{bookId}/{chapterId}/{sceneId}/waveform")
     suspend fun getSceneWaveform(
         @Path("bookId") bookId: String,
@@ -426,18 +433,6 @@ interface BackendApi {
     suspend fun getChaptersSummary(
         @Path("bookId") bookId: String
     ): ChaptersSummary
-
-    @POST("/api/v1/book/{bookId}/lazy-parse")
-    suspend fun lazyParse(
-        @Path("bookId") bookId: String,
-        @Body request: LazyParseRequest? = null
-    ): LazyParseResponse
-
-    @POST("/api/v1/book/{bookId}/lazy-parse-to")
-    suspend fun lazyParseTo(
-        @Path("bookId") bookId: String,
-        @Body request: LazyParseToRequest
-    ): LazyParseToResponse
 
     @Streaming
     @GET("/api/v1/book/{bookId}/source")

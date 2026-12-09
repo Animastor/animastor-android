@@ -20,6 +20,8 @@ import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.LookChapter
 import com.example.animastor.repository.VoiceCandidate
 import com.example.animastor.repository.refFileName
+import com.example.animastor.repository.toLookChapter
+import com.example.animastor.repository.toLookScene
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -396,9 +398,8 @@ class HeroCardDialog(
                 if (places.isEmpty()) ctx.heroStr("look_slot_unused") else ctx.heroStr("look_slot_places", places.size),
             ).filterNotNull().joinToString(" · ")))
             places.forEach { p ->
-                val text = ctx.heroStr("look_place_chapter", p.chapterNumber ?: 0) +
-                    (if (p.chapterTitle.isNotEmpty()) " · ${p.chapterTitle}" else "") +
-                    (p.sceneId?.let { " · " + ctx.heroStr("look_place_scene", p.sceneNumber ?: 0) + if (p.sceneTitle.isNotEmpty()) " · ${p.sceneTitle}" else "" } ?: "")
+                // Server labels only: the chapter caption and the scene caption.
+                val text = p.chapterLabel + if (p.sceneId != null) " · ${p.sceneLabel}" else ""
                 box.addView(textButton(ctx, "→ $text") { dismiss(); onNavigate(p.chapterId, p.sceneId) }.apply { contentDescription = ctx.heroStr("look_place_go") })
             }
             val actions = row(ctx)
@@ -455,20 +456,20 @@ class HeroCardDialog(
         val checked = current.map { HeroModel.lookPlaceKey(it.chapterId, it.sceneId) }.toMutableSet()
         val list = column(ctx).apply { setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), 0) }
         list.addView(hint(ctx, ctx.heroStr("look_assign_hint")))
-        data().chapters.forEachIndexed { ci, ch ->
-            val chId = ch.chapter_id ?: return@forEachIndexed
+        data().chapters.forEach { ch ->
+            val chId = ch.chapter_id ?: return@forEach
             fun box(key: String, text: String, indent: Int) = CheckBox(ctx).apply {
                 this.text = text
                 isChecked = key in checked
                 setPadding(ctx.dp(indent), 0, 0, 0)
                 setOnCheckedChangeListener { _, on -> if (on) checked += key else checked -= key }
             }
-            val chText = ctx.heroStr("look_place_chapter", ch.display_number ?: (ci + 1)) + (ch.chapter_title?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+            val chText = HeroModel.lookChapterLabel(ch)
             list.addView(box(HeroModel.lookPlaceKey(chId, null), chText, 0))
-            (ch.scenes ?: emptyList()).forEachIndexed { si, sc ->
-                val scId = sc.scene_id ?: return@forEachIndexed
-                if (hero.id !in (sc.participants ?: emptyList()) && HeroModel.lookPlaceKey(chId, scId) !in checked) return@forEachIndexed
-                val scText = ctx.heroStr("look_place_scene", sc.display_index ?: (si + 1)) + (sc.scene_title?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+            (ch.scenes ?: emptyList()).forEach { sc ->
+                val scId = sc.scene_id ?: return@forEach
+                if (hero.id !in (sc.participants ?: emptyList()) && HeroModel.lookPlaceKey(chId, scId) !in checked) return@forEach
+                val scText = HeroModel.lookSceneLabel(sc)
                 list.addView(box(HeroModel.lookPlaceKey(chId, scId), scText, 24))
             }
         }

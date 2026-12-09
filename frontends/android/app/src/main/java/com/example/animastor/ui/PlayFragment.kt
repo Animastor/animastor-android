@@ -126,7 +126,8 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     // the player. A regenerated scene keeps the same scene key but gets a new
     // version — including it in the same-scene check makes the instant-seek
     // path (no source rebuild) refuse a stale source after regeneration.
-    private var currentPlayerVideoVersion: Long = 0
+    /** Versioned video URL the current player source was built from (queue `?v=`). */
+    private var currentPlayerVideoUrl: String? = null
     // Guards the scene-advance (ENDED → playNext) against double-firing: the
     // transition can be triggered by STATE_ENDED and by the iuCycling watchdog;
     // reset when the next scene is targeted. Not a state — a transition guard
@@ -250,7 +251,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         try {
-            hasDisplayedCover = playbackViewModel.uiState.value.coverImage != null
+            hasDisplayedCover = playbackViewModel.uiState.value.backgroundImage != null
         } catch (e: Exception) {
             Log.e(TAG, "cover check failed: ${e.message}", e)
             Toast.makeText(requireContext(), "ERR: ${e.message}", Toast.LENGTH_LONG).show()
@@ -523,7 +524,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                 playbackViewModel.uiState.collect { state ->
                     try {
                         val b = binding ?: return@collect
-                        Log.d(TAG, "state: phase=${state.phase} img=${state.previewImage != null} cover=${state.coverImage != null} player=${videoPlayer != null} playerState=$playerState")
+                        Log.d(TAG, "state: phase=${state.phase} img=${state.previewImage != null} cover=${state.backgroundImage != null} player=${videoPlayer != null} playerState=$playerState")
 
                         // Update play button state BEFORE any early returns
                         val hasChunks = playbackViewModel.sceneQueueSize > 0
@@ -554,19 +555,19 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
 
                         val displayImage = state.previewImage
 
-                        if (state.coverImage != null) {
+                        if (state.backgroundImage != null) {
                             if (isInCurtainsState) {
                                 stopPulse()
                                 isInCurtainsState = false
                             }
                             b.curtainsImage.visibility = View.GONE
-                            b.coverImage.setImageBitmap(state.coverImage)
+                            b.coverImage.setImageBitmap(state.backgroundImage)
                             b.coverImage.visibility = View.VISIBLE
                             hasDisplayedCover = true
                         } else {
                             // Do NOT reset hasDisplayedCover — once a cover was ever shown,
                             // it remains the definitive fallback background even if this
-                            // particular state emission has coverImage=null momentarily.
+                            // particular state emission has backgroundImage=null momentarily.
                             if (!hasDisplayedCover) {
                                 showCurtains()
                             } else {
@@ -669,7 +670,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                         }
 
                         val loading = state.phase == PlayerPhase.LOADING_BOOK || state.phase == PlayerPhase.DOWNLOADING || state.phase == PlayerPhase.BUFFERING
-                        b.previewOverlay.visibility = if (loading && state.coverImage != null) View.VISIBLE else View.GONE
+                        b.previewOverlay.visibility = if (loading && state.backgroundImage != null) View.VISIBLE else View.GONE
                         b.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
 
                         val errorMsg = state.errorMessage
@@ -989,10 +990,19 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     }
 
     private fun showIuImage(item: IuImageItem) {
-        if (item.bitmap != null && item.status == IuStatus.READY) {
-            showIuImage(item.bitmap)
-        } else {
-            showIuMissingPlaceholder()
+        when {
+            item.bitmap != null && item.status == IuStatus.READY -> showIuImage(item.bitmap)
+            // A page whose picture is not ready: the curtains (решение 15), not
+            // the "not generated" overlay — the element still plays.
+            item.status == IuStatus.CURTAINS -> {
+                val b = binding ?: return
+                b.resultImage.setImageBitmap(null)
+                b.resultImage.visibility = View.INVISIBLE
+                b.iuMissingOverlay.visibility = View.GONE
+                b.coverImage.visibility = View.GONE
+                showCurtains()
+            }
+            else -> showIuMissingPlaceholder()
         }
     }
 
@@ -1003,7 +1013,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             b.resultImage.visibility = View.INVISIBLE
             b.placeholderText.visibility = View.INVISIBLE
             // Show cover as background fallback + "Не сгенерировано" overlay on top
-            val cover = playbackViewModel.uiState.value.coverImage
+            val cover = playbackViewModel.uiState.value.backgroundImage
             if (cover != null) {
                 b.coverImage.setImageBitmap(cover)
                 b.coverImage.visibility = View.VISIBLE
@@ -1037,7 +1047,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             b.resultImage.visibility = View.INVISIBLE
             b.placeholderText.visibility = View.INVISIBLE
             // Show cover as background fallback + overlay on top
-            val cover = playbackViewModel.uiState.value.coverImage
+            val cover = playbackViewModel.uiState.value.backgroundImage
             if (cover != null) {
                 b.coverImage.setImageBitmap(cover)
                 b.coverImage.visibility = View.VISIBLE
@@ -1315,7 +1325,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             val sceneKey = playbackViewModel.getCurrentSceneKey()
             val sameScene = sceneKey != null && sceneKey == currentPlayerSceneKey &&
                 includeVideo == currentPlayerHasVideo &&
-                currentPlayerVideoVersion == playbackViewModel.currentVideoVersion
+                currentPlayerVideoUrl == playbackViewModel.currentVideoUrl
             if (sameScene && player.playbackState != Player.STATE_IDLE) {
                 // Same scene re-target (unit navigation within the scene):
                 // instant seek — both tracks seek together, no re-download.
@@ -1342,7 +1352,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             } else {
                 currentPlayerSceneKey = sceneKey
                 currentPlayerHasVideo = includeVideo
-                currentPlayerVideoVersion = playbackViewModel.currentVideoVersion
+                currentPlayerVideoUrl = playbackViewModel.currentVideoUrl
                 // Full (re)build: the source starts at startPosMs, but reveal the
                 // video only once positioned inside the selected unit (same
                 // tolerance as the same-scene path — audio master timeline).
@@ -1371,18 +1381,12 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                 val localFactory = DefaultDataSource.Factory(requireContext())
                 val audioSource = ProgressiveMediaSource.Factory(localFactory)
                     .createMediaSource(MediaItem.fromUri(Uri.fromFile(audioFile)))
-                val source = if (includeVideo) {
-                    val chId = sceneKey?.substringBefore(':')
-                    val scId = sceneKey?.substringAfter(':')
-                    if (chId == null || scId == null) {
-                        audioSource
-                    } else {
-                        val videoUrl = playbackViewModel.buildSceneVideoUrl(chId, scId)
-                        val videoFactory = VideoCache.dataSourceFactory(requireContext(), localFactory)
-                        val videoSource = ProgressiveMediaSource.Factory(videoFactory)
-                            .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
-                        MergingMediaSource(audioSource, videoSource)
-                    }
+                val videoUrl = if (includeVideo) playbackViewModel.buildSceneVideoUrl() else null
+                val source = if (videoUrl != null) {
+                    val videoFactory = VideoCache.dataSourceFactory(requireContext(), localFactory)
+                    val videoSource = ProgressiveMediaSource.Factory(videoFactory)
+                        .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
+                    MergingMediaSource(audioSource, videoSource)
                 } else {
                     audioSource
                 }
@@ -1756,7 +1760,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             b.resultImage.visibility = View.INVISIBLE
             b.subtitleText.visibility = View.GONE
             // Always hide curtains when stopping — they should never be visible
-            // behind the cover image (coverImage uses centerInside which may have
+            // behind the cover image (backgroundImage uses centerInside which may have
             // transparent margins, revealing curtains underneath).
             b.curtainsImage.visibility = View.GONE
             isInCurtainsState = false

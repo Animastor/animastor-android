@@ -210,7 +210,6 @@
     <string name="worker_type_image">image</string>
     <string name="worker_type_video">video</string>
     <string name="generate_layer_disabled">Turn on the «%1$s» layer to generate</string>
-    <string name="progress_cover_generating">Generating cover...</string>
     <string name="progress_vbook_analyzing">Analyzing...</string>
     <string name="progress_vbook_scenes">%1$d/%2$d</string>
     <!-- Failed VBook window (backend agent session `failed`): the red row of the
@@ -296,14 +295,10 @@
     <!-- Navigate Screen -->
     <string name="navigate_title">Book Structure</string>
     <string name="navigate_empty">No book loaded</string>
-    <string name="navigate_chapter">Chapter</string>
-    <string name="navigate_scene">Scene</string>
     <string name="navigate_unit">Unit</string>
     <string name="navigate_units_count">%1$d units</string>
     <string name="navigate_current_position">Current: %1$s / %2$s / %3$s</string>
     <string name="navigate_no_position">No position selected</string>
-    <string name="navigate_cover">Cover</string>
-    <string name="navigate_prologue">Prologue</string>
     <string name="navigate_scene_type">scene</string>
 
     <!-- AI Tab -->
@@ -453,7 +448,6 @@
     <string name="structure_parent_required">Choose the parent chapter/scene</string>
     <string name="structure_parent_chapter">Chapter</string>
     <string name="structure_parent_scene">Scene</string>
-    <string name="structure_chapter_option">Chapter %1$d — \"%2$s\"</string>
 
     <!-- Audio Timeline -->
     <string name="timeline_play">Play scene audio</string>
@@ -1068,8 +1062,6 @@
     <string name="look_places_base">Everywhere no other look is assigned.</string>
     <string name="look_places_none">Nowhere yet — assign it to a chapter or a scene.</string>
     <string name="look_place_go">Open in the scene editor</string>
-    <string name="look_place_chapter">Chapter %1$s</string>
-    <string name="look_place_scene">scene %1$s</string>
     <string name="look_add_title">New look</string>
     <string name="look_add_id_hint">Optional. Latin letters, digits, underscore; empty — the server builds the id from the label.</string>
     <string name="look_assign_title">Where “%1$s” is in effect</string>
@@ -1156,4 +1148,47 @@
     <string name="my_books_load_failed">Could not load the books: %1$s</string>
     <string name="my_books_retry">Retry</string>
     <string name="my_books_action_failed">Error: %1$s</string>
+
+    <!-- VBook 5 — navigator states (server queue `state`, VBOOK_V5_API.md §4.1) -->
+    <string name="navigate_state_stale">outdated</string>
+    <string name="navigate_state_pending">not generated</string>
+    <string name="navigate_state_missing">file missing</string>
+    <string name="navigate_state_placeholder">placeholder</string>
+
+    <!-- VBook 5 — generator progress (scenes and pages apart, §5) -->
+    <string name="progress_items_scenes">scenes %1$d/%2$d</string>
+    <string name="progress_items_pages">pages %1$d/%2$d</string>
+    <string name="gen_assets_scenes">Scenes %1$d: voiced %2$d, pictures %3$d</string>
+    <string name="gen_assets_pages">Pages %1$d: voiced %2$d of %3$d, pictures %4$d</string>
+    <string name="gen_assets_placeholder">placeholders: %1$d</string>
+    <string name="layer_config_not_registered">The layer settings of this book cannot be saved: the book is not registered on the server. Reopen it from “My books” or import the file again.</string>
+
+    <!-- VBook 5 — page editor and cover (§3) -->
+    <string name="page_field_text">Text on the page</string>
+    <string name="page_field_audio_text">Narration text</string>
+    <string name="page_field_voice">Voice</string>
+    <string name="page_field_style">Style</string>
+    <string name="page_field_prompt">Image prompt</string>
+    <string name="page_field_hold">Show without narration, seconds</string>
+    <string name="page_hold_hint">Empty — the default (5 s). A number from 0 to 600.</string>
+    <string name="page_hold_invalid">Duration must be a number of seconds above 0 and at most 600 (or empty).</string>
+    <string name="page_no_audio">No narration</string>
+    <string name="page_saved_dirty">Saved. Outdated elements: %1$d — regenerate them.</string>
+    <string name="page_invalid_field">Field “%1$s”: %2$s</string>
+    <string name="page_editor_title">Page</string>
+    <string name="cover_section">Cover</string>
+    <string name="cover_add">Add cover</string>
+    <string name="cover_open">Open cover</string>
+    <string name="cover_delete">Delete cover</string>
+    <string name="cover_delete_confirm">Delete the book cover together with its picture and narration?</string>
+    <string name="cover_field_title">Title</string>
+    <string name="cover_field_author">Author</string>
+    <string name="cover_title_required">Enter the title.</string>
+    <string name="cover_exists">The book already has a cover.</string>
+    <string name="cover_cleanup_incomplete">The cover is deleted, but not all files were removed: %1$s.</string>
+    <string name="title_page_rebuild">Rebuild title page</string>
+    <string name="title_page_rebuild_confirm">Rebuild the chapter title page from the chapter name? Manual edits of the title text are replaced; style, voice and duration are kept.</string>
+    <string name="title_page_rebuilt">Title page rebuilt.</string>
+    <string name="title_page_none">This chapter has no title page.</string>
+    <string name="edit_saved">Saved</string>
 </resources>

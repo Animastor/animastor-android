@@ -30,6 +30,11 @@ import com.example.animastor.network.RetrofitClient
 import com.example.animastor.repository.BookData
 import com.example.animastor.repository.ResilientReloader
 import com.example.animastor.repository.ResourceInvalidations
+import com.example.animastor.repository.PAGES_CHAPTER
+import com.example.animastor.repository.formatPositionLabel
+import com.example.animastor.repository.pageChapterId
+import com.example.animastor.repository.positionLabels
+import com.example.animastor.repository.unitIndex
 import com.google.android.material.chip.Chip
 import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.delay
@@ -200,6 +205,15 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                     it.isEnabled = !saving
                     it.alpha = alpha
                 }
+            }
+        }
+
+        // ── 409 book_not_registered of PUT /layer-config (VBOOK_V5_API.md §2) ──
+        lifecycleScope.launch {
+            viewModel.layerConfigErrorFlow.collect { key ->
+                if (key == null) return@collect
+                Toast.makeText(requireContext(), R.string.layer_config_not_registered, Toast.LENGTH_LONG).show()
+                viewModel.consumeLayerConfigError()
             }
         }
 
@@ -414,7 +428,18 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
     private suspend fun refreshProgressUi() {
         if (binding == null) return
         val labels = TaskLabels(
-            cover = getString(R.string.progress_cover_generating),
+            // VBook 5 §5: scenes and pages apart, from by_layer[layer].items.
+            itemsCountText = { items ->
+                val parts = buildList {
+                    if (items != null && items.scenes.total > 0) {
+                        add(getString(R.string.progress_items_scenes, items.scenes.done, items.scenes.total))
+                    }
+                    if (items != null && items.pages.total > 0) {
+                        add(getString(R.string.progress_items_pages, items.pages.done, items.pages.total))
+                    }
+                }
+                parts.joinToString(" · ").ifEmpty { null }
+            },
             audio = getString(R.string.progress_label_audio),
             image = getString(R.string.progress_label_image),
             video = getString(R.string.progress_label_video),
@@ -613,7 +638,6 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             val container = when (taskRow.type) {
                 "vbook" -> vbookContainer
                 "audio" -> audioContainer
-                "cover" -> imageContainer
                 "image" -> imageContainer
                 "video" -> videoContainer
                 else -> null
@@ -690,7 +714,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 // §ТЗ фронтам п.4: the scene the command died on, from the
                 // already loaded book (not repeated for a single-scene scope).
                 val caption = if (taskRow.state == TaskRowState.FAILED && taskRow.scope != "current_scene")
-                    TaskStatusHelpers.failedSceneCaption(bookData?.chapters, taskRow.failedScene) else null
+                    TaskStatusHelpers.failedSceneCaption(bookData, taskRow.failedScene) else null
                 rowBinding.workerCaption.text = caption ?: ""
                 rowBinding.workerCaption.visibility = if (caption != null) View.VISIBLE else View.GONE
             } else if (taskRow.indeterminate) {
@@ -1110,7 +1134,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         }
         showScopeDialog(twoModes = true) { scope, chId, scId, mode ->
             viewModel.startGeneration(
-                GenerateViewModel.GenerationRequest(workerTypes = listOf("audio"), scope = scope, chapterId = chId, sceneId = scId, mode = mode),
+                GenerateViewModel.GenerationRequest(workerTypes = listOf("audio"), scope = scope, chapterId = chId, sceneId = scId, pageChapterId = currentPageChapterId(), mode = mode),
                 GeneratorCommands.userAction(GeneratorCommands.SOURCE_SCOPE_DIALOG)
             ) { result -> showGenerationResult(result, R.string.progress_label_audio) }
         }
@@ -1128,7 +1152,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         }
         showScopeDialog(twoModes = true) { scope, chId, scId, mode ->
             viewModel.startGeneration(
-                GenerateViewModel.GenerationRequest(workerTypes = listOf("image"), scope = scope, chapterId = chId, sceneId = scId, mode = mode),
+                GenerateViewModel.GenerationRequest(workerTypes = listOf("image"), scope = scope, chapterId = chId, sceneId = scId, pageChapterId = currentPageChapterId(), mode = mode),
                 GeneratorCommands.userAction(GeneratorCommands.SOURCE_SCOPE_DIALOG)
             ) { result -> showGenerationResult(result, R.string.progress_label_image) }
         }
@@ -1146,7 +1170,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         }
         showScopeDialog(twoModes = true) { scope, chId, scId, mode ->
             viewModel.startGeneration(
-                GenerateViewModel.GenerationRequest(workerTypes = listOf("video"), scope = scope, chapterId = chId, sceneId = scId, mode = mode),
+                GenerateViewModel.GenerationRequest(workerTypes = listOf("video"), scope = scope, chapterId = chId, sceneId = scId, pageChapterId = currentPageChapterId(), mode = mode),
                 GeneratorCommands.userAction(GeneratorCommands.SOURCE_SCOPE_DIALOG)
             ) { result -> showGenerationResult(result, R.string.progress_label_video) }
         }
@@ -1280,6 +1304,14 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             .add(R.id.nav_host_container, fragment, "WorkerSettingsFragment")
             .addToBackStack(null)
             .commit()
+    }
+
+    /** The chapter of the current page (null for the cover) — VBook 5 §7: a page scope
+     *  starts at its chapter; the server maps a page pair to `_pages`/`page_id`. */
+    private fun currentPageChapterId(): String? {
+        val pos = SharedPositionManager.current.value
+        if (pos.chapterId != PAGES_CHAPTER) return null
+        return bookData?.pageChapterId(pos.sceneId)
     }
 
     private fun scopedTaskLabel(taskRow: TaskRow): String {
@@ -1529,6 +1561,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 bookData = result.value
                 updatePositionBar(SharedPositionManager.current.value)
                 updateVBookButtonText()
+                refreshAssetsSummary()
             }
         }
     }
@@ -1539,35 +1572,17 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         val unitCount = b.positionBar.unitCount
 
         if (pos.chapterId != null) {
+            // Server labels only (VBook 5) — see positionLabels().
             val bd = bookData
             val ch = bd?.chapters?.firstOrNull { it.chapter_id == pos.chapterId }
             val sc = ch?.scenes?.firstOrNull { it.scene_id == pos.sceneId }
-
-            val isSpecial = ch?.is_special == true
-            val scIdx = sc?.display_index ?: 0
             val allUnits = sc?.units ?: emptyList()
-            val uIdx = if (allUnits.isNotEmpty()) pos.unitIndex.coerceIn(0, allUnits.size - 1) else 0
-
-            val chTitle = ch?.chapter_title?.takeIf { it.isNotBlank() }
-            val scTitle = sc?.scene_title?.takeIf { it.isNotBlank() }
-
-            val chLabel = when {
-                isSpecial -> chTitle ?: (ch?.type?.replaceFirstChar { it.uppercase() } ?: "")
-                chTitle != null -> chTitle
-                ch?.display_number != null -> "${getString(R.string.navigate_chapter)} ${ch.display_number}"
-                else -> getString(R.string.navigate_no_position)
-            }
-            val scLabel = if (scIdx > 0) "${getString(R.string.navigate_scene)} $scIdx" else ""
-            val unitLabel = if (uIdx >= 0 && allUnits.isNotEmpty()) "${getString(R.string.navigate_unit)} ${uIdx + 1}" else ""
-
-            val fullLabel = when {
-                chLabel.isEmpty() -> getString(R.string.navigate_no_position)
-                isSpecial && scTitle != null -> "$chLabel / $scLabel — $scTitle / $unitLabel"
-                isSpecial -> "$chLabel / $scLabel / $unitLabel"
-                chTitle != null && scTitle != null -> "$chLabel / $scLabel — $scTitle / $unitLabel"
-                scTitle != null -> "$chLabel / $scLabel — $scTitle / $unitLabel"
-                else -> "$chLabel / $scLabel / $unitLabel"
-            }
+            val uIdx = bd?.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex) ?: 0
+            val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else null
+            val fullLabel = bd?.positionLabels(pos.chapterId, pos.sceneId)
+                ?.let { formatPositionLabel(it, unitLabel) }
+                .orEmpty()
+                .ifBlank { getString(R.string.navigate_no_position) }
             label.text = fullLabel
 
             unitCount.text = getString(R.string.navigate_units_count, allUnits.size)
@@ -1607,6 +1622,29 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         // О1 (web: visibilitychange → visible / pageshow): back on screen →
         // re-poll the progress panel immediately, not on the next tick.
         viewModel.requestPanelRefresh()
+        refreshAssetsSummary()
+    }
+
+    /** VBook 5 §4.5 — the generator's «what is ready» line: the server counters only. */
+    private fun refreshAssetsSummary() {
+        val b = binding ?: return
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() }
+        if (bookId == null) {
+            b.assetsSummary.visibility = View.GONE
+            return
+        }
+        lifecycleScope.launch {
+            val state = runCatching { viewModel.repository.getAssetsState(bookId) }.getOrNull()
+            if (binding == null || viewModel.bookId != bookId) return@launch
+            val text = assetsSummary(
+                state,
+                { total, audio, image -> getString(R.string.gen_assets_scenes, total, audio, image) },
+                { total, audio, audioTotal, image -> getString(R.string.gen_assets_pages, total, audio, audioTotal, image) },
+                { n -> getString(R.string.gen_assets_placeholder, n) }
+            )
+            b.assetsSummary.text = text ?: ""
+            b.assetsSummary.visibility = if (text != null) View.VISIBLE else View.GONE
+        }
     }
 
     /** The personal AI provider settings (reasoning_budget_exhausted of a personal provider). */

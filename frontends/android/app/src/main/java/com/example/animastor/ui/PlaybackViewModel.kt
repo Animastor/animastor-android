@@ -10,9 +10,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.animastor.network.RetrofitClient
+import com.example.animastor.repository.PAGES_CHAPTER
+import com.example.animastor.repository.PlaybackQueue
 import com.example.animastor.repository.Repository
 import com.example.animastor.repository.SceneRef
-import com.example.animastor.repository.sceneRefs
+import com.example.animastor.repository.queueRefs
 import com.example.animastor.util.MediaDecoder
 import com.example.animastor.util.SimpleDiskCache
 import kotlinx.coroutines.Dispatchers
@@ -39,9 +41,9 @@ import java.io.File
  * Handles ONLY playback logic: scene queue management, preloading, IU cycling,
  * position tracking, and UI state for the player.
  *
- * Designed to be independent of content generation — receives prepared data
- * via [preparePlayback] and [setCoverImage] methods called by the activity
- * coordinator after generation/loading completes.
+ * Designed to be independent of content generation — [loadQueue] reads the
+ * server's GET /playback-queue (order, labels, readiness, durations, versioned
+ * URLs and the background), so the player never derives any of them itself.
  */
 class PlaybackViewModel(
     application: Application,
@@ -80,7 +82,7 @@ class PlaybackViewModel(
     // Signals to the fragment that a new preload has been completed
     val preloadCompleted: MutableSharedFlow<String> = MutableSharedFlow(extraBufferCapacity = 16)
 
-    // ── Book / scene metadata (set externally via preparePlayback) ─
+    // ── Book / scene metadata (set by loadQueue from GET /playback-queue) ─
 
     var bookId: String = ""
         private set
@@ -95,6 +97,10 @@ class PlaybackViewModel(
      * placeholder if not ready.
      */
     private var sceneQueue = mutableListOf<String>()
+    /** VBook 5: the queue element of each key — the server's URLs and duration. */
+    private var queueRefsByKey = mutableMapOf<String, SceneRef>()
+    /** background.image of the queue — the cover picture before the start (null → curtains). */
+    private var backgroundUrl: String? = null
     private var currentIndex = 0
 
     val currentChapterId: String?
@@ -114,16 +120,11 @@ class PlaybackViewModel(
     var pendingSceneAudio: ByteArray? = null
     var pendingSceneVideo: ByteArray? = null
     var pendingSceneIuSequence: List<IuImageItem>? = null
-    // Whether the CURRENT scene has a whole-scene video file ready
-    // (backend status.video_ready). The fragment uses it to build an
-    // audio-only ExoPlayer source for scenes without video — ExoPlayer plays
-    // audio natively, no merging with a dead video URL, no 404 round-trip.
+    // Whether the CURRENT scene has a whole-scene video ready (`video` of the
+    // queue). The fragment builds an audio-only ExoPlayer source without it.
     var pendingSceneHasVideo = false
-    // Backend content version of the CURRENT scene's video (status.video_version
-    // = file mtime). Appended to the video URL as ?v= so the disk-cache key
-    // changes when a regenerated video (same URL, new bytes) changes. 0 = no
-    // video / legacy backend (URL without ?v=, previous behavior).
-    var currentVideoVersion: Long = 0
+    // Versioned video URL of the CURRENT element from the queue (`?v=` included).
+    val currentVideoUrl: String? get() = queueRefsByKey[getCurrentSceneKey()]?.videoUrl
     var lastProcessedSceneSequence: Long = 0
     private var sceneSeqCounter = 0L
 
@@ -153,10 +154,9 @@ class PlaybackViewModel(
     // ── Soft content refresh (regeneration completes while player is active) ─
 
     /**
-     * Set by [refreshContent] when regeneration finishes while the player is
-     * in PAUSED or PLAYING state. The next call to [resumePlayback] will
-     * re-fetch the current scene's content instead of blindly resuming the
-     * stale MediaPlayer.
+     * Set by a soft-refresh [loadQueue] when regeneration finishes while the
+     * player is paused or playing. The next [resumePlayback] re-fetches the
+     * current element's content instead of resuming the stale MediaPlayer.
      */
     var needsContentRefresh = false
         private set
@@ -213,197 +213,18 @@ class PlaybackViewModel(
      * entirely while [videoEnabled] is off — zero video traffic.
      */
     fun ensureSceneVideo(sceneKey: String, seekMs: Long, explicitSeek: Boolean) {
-        if (!videoEnabled) {
-            return
-        }
+        if (!videoEnabled) return
         if (sceneKey != getCurrentSceneKey()) return
-        val chId = sceneKey.substringBefore(':')
-        val scId = sceneKey.substringAfter(':')
-        val url = buildSceneVideoUrl(chId, scId)
+        val url = buildSceneVideoUrl() ?: return
         _videoDelivery.trySend(VideoDelivery(sceneKey, url, seekMs, explicitSeek))
     }
 
-    /** Direct HTTP URL of the whole-scene MP4 (progressive/streamed, never
-     *  downloaded as a whole by the client). Includes the backend content
-     *  version (?v=) so the persistent disk-cache key changes exactly when a
-     *  regenerated video (same URL, new bytes) changes — stale cached ranges
-     *  are never served after regeneration. */
-    fun buildSceneVideoUrl(chId: String, scId: String): String {
-        val b = Uri.encode(bookId)
-        val c = Uri.encode(chId)
-        val s = Uri.encode(scId)
-        val bld = Uri.encode(buildId)
-        val v = currentVideoVersion
-        return "${RetrofitClient.baseUrl}api/v1/scene/$b/$c/$s/video?build_id=$bld" +
-            if (v > 0) "&v=$v" else ""
-    }
+    /** The whole-scene video URL of the current element — the server's
+     *  versioned URL from the queue (`?v=`), never assembled here. */
+    fun buildSceneVideoUrl(): String? = currentVideoUrl
 
-    /**
-     * Start playback from the beginning, or refresh content for the same book.
-     *
-     * Accepts scenes from book JSON order — the player iterates scenes, not TTS chunks.
-     * TTS pipeline is decoupled: player tries to fetch audio/video per scene,
-     * uses placeholder if not ready.
-     *
-     * When called for content refresh (same [bookId]), the current scene position
-     * ([currentIndex]) is preserved.
-     */
-    fun preparePlayback(
-        bookId: String,
-        buildId: String,
-        scenes: List<SceneRef>
-    ) {
-        val sceneKeys = scenes.map { "${it.chapterId}:${it.sceneId}" }
-        Log.i(TAG, "preparePlayback: book=$bookId build=$buildId scenes=${scenes.size}")
-        val prevBookId = this.bookId
-        val prevBuildId = this.buildId
-        val savedIndex = if (currentIndex in sceneKeys.indices) currentIndex else 0
-
-        preloadCache.clear()
-        this.bookId = bookId
-        this.buildId = buildId
-        sceneQueue.clear()
-        sceneQueue.addAll(sceneKeys)
-
-        // Preserve position during content refresh
-        if (prevBookId == bookId && savedIndex in sceneKeys.indices) {
-            currentIndex = savedIndex
-            Log.i(TAG, "preparePlayback: preserved position at index $currentIndex")
-        } else {
-            currentIndex = 0
-            Log.i(TAG, "preparePlayback: reset position to 0 (new book or different scenes)")
-        }
-
-        if (prevBuildId != buildId || prevBookId != bookId) {
-            Log.i(TAG, "preparePlayback: generation changed (${prevBuildId}→$buildId), clearing cache")
-            _repository.clearCache()
-        } else {
-            Log.i(TAG, "preparePlayback: same generation, keeping cache")
-        }
-        if (sceneKeys.isNotEmpty()) {
-            Log.i(TAG, "preparePlayback → SCENE_READY (${sceneKeys.size} scenes, index=$currentIndex)")
-            _uiState.update { it.copy(phase = PlayerPhase.SCENE_READY) }
-        } else {
-            Log.w(TAG, "preparePlayback → IDLE (no scenes)")
-            _uiState.update { it.copy(phase = PlayerPhase.IDLE) }
-        }
-
-        // A unit tap that arrived before this init (cold start — the book
-        // session is still being restored) is kept pending in
-        // pendingExternalSeek. Execute it HERE, synchronously with the queue
-        // being ready, so the user pressing Start can never race it with
-        // playSceneQueue (which would play scene 0 / unit 0 — the reported
-        // "first unit plays instead of the selected one"). Mirrors the web:
-        // preparePlayback drains the deferred seek once the queue is populated.
-        // Only when the target scene is actually in the queue; a stale seek for
-        // a different book is dropped.
-        val deferred = pendingExternalSeek
-        if (deferred != null) {
-            val deferredIdx = deferred.chunkId?.let { sceneKeys.indexOf(it) } ?: -1
-            if (deferredIdx >= 0) {
-                currentIndex = deferredIdx
-                Log.i(TAG, "preparePlayback: executing deferred seek to ${deferred.chunkId} unit=${deferred.unitIndex}")
-                executePendingSeek()
-            } else {
-                Log.w(TAG, "preparePlayback: deferred seek target ${deferred.chunkId} not in queue — dropping")
-                pendingExternalSeek = null
-            }
-        }
-    }
-
-    /**
-     * Soft-refresh content after regeneration completes while the player is active.
-     *
-     * Unlike [preparePlayback], this preserves the current playback phase and
-     * position when the player is PAUSED or PLAYING — it only updates the backing
-     * data (scene keys, positions) and sets [needsContentRefresh] so the next
-     * [resumePlayback] call will re-fetch the current scene's audio/image instead
-     * of resuming the stale [MediaPlayer].
-     *
-     * For IDLE / SCENE_READY phases, it falls through to the same behavior as
-     * [preparePlayback] (full reset to SCENE_READY).
-     */
-    fun refreshContent(
-        bookId: String,
-        buildId: String,
-        scenes: List<SceneRef>
-    ) {
-        val sceneKeys = scenes.map { "${it.chapterId}:${it.sceneId}" }
-        Log.i(TAG, "refreshContent: book=$bookId build=$buildId scenes=${scenes.size}")
-
-        val prevBuildId = this.buildId
-
-        // Preserve position relative to scene keys (not index), because the queue
-        // is rebuilt and a scene may have been added/removed during regeneration.
-        val currentSceneKey = sceneQueue.getOrNull(currentIndex)
-        val newIndex = if (currentSceneKey != null) sceneKeys.indexOf(currentSceneKey) else -1
-
-        preloadCache.clear()
-        preloadJobs.clear()
-        this.bookId = bookId
-        this.buildId = buildId
-        sceneQueue.clear()
-        sceneQueue.addAll(sceneKeys)
-        if (newIndex >= 0) {
-            currentIndex = newIndex
-        } else {
-            currentIndex = 0
-        }
-
-        val currentPhase = _uiState.value.phase
-        Log.i(TAG, "refreshContent: phase=$currentPhase index=$currentIndex (mapped $currentSceneKey → $newIndex)")
-
-        // After regeneration the buildId typically does NOT change (the backend
-        // updates content in-place). Always clear the repository cache so that
-        // getSceneAudio / getSceneStoryboard hit the network and return newly
-        // generated content instead of stale placeholder files from the old generation.
-        Log.i(TAG, "refreshContent: clearing cache (build=$buildId, prevBuild=$prevBuildId)")
-        _repository.clearCache()
-
-        if (currentPhase == PlayerPhase.PLAYING) {
-            // Player is actively playing — proactively reload the current scene
-            // so the user hears fresh audio immediately without pressing Play again.
-            // The MediaPlayer will be released by the fragment's onTrackEnd or
-            // switchToNextPlayer when the stale track ends.
-            needsContentRefresh = true
-            pendingSceneAudio = null
-            pendingSceneVideo = null
-            pendingSceneIuSequence = null
-            pendingSceneHasVideo = false
-            currentVideoVersion = 0
-            Log.i(TAG, "refreshContent: player PLAYING — proactively reloading current scene (index=$currentIndex)")
-            // Trigger immediate reload: the next fragment tick will see
-            // the state change to SCENE_READY (via stale player detection),
-            // then resumePlayback with needsContentRefresh=true re-fetches.
-            _uiState.update { it.copy(phase = PlayerPhase.SCENE_READY) }
-            return
-        }
-        if (currentPhase == PlayerPhase.PAUSED) {
-            // Player was paused — mark content as stale; the next resume will
-            // re-fetch the current scene instead of resuming the old MediaPlayer.
-            needsContentRefresh = true
-            // Clear stale pending data so the fragment doesn't try to use it
-            pendingSceneAudio = null
-            pendingSceneVideo = null
-            pendingSceneIuSequence = null
-            pendingSceneHasVideo = false
-            currentVideoVersion = 0
-            Log.i(TAG, "refreshContent: player PAUSED — marked needsContentRefresh")
-            return
-        }
-        if (sceneKeys.isNotEmpty()) {
-            _uiState.update { it.copy(phase = PlayerPhase.SCENE_READY) }
-        } else {
-            _uiState.update { it.copy(phase = PlayerPhase.IDLE) }
-        }
-    }
-
-    /**
-     * Set the cover image (book/cover art shown before playback starts).
-     */
-    fun setCoverImage(bitmap: Bitmap) {
-        _uiState.update { it.copy(coverImage = bitmap) }
-    }
+    fun buildSceneVideoUrl(chId: String, scId: String): String? =
+        if (getCurrentSceneKey() == "$chId:$scId") currentVideoUrl else queueRefsByKey["$chId:$scId"]?.videoUrl
 
     /**
      * Set preview image (generated scene preview).
@@ -577,7 +398,7 @@ class PlaybackViewModel(
             if (bookId.isBlank()) {
                 // Player not initialized yet (cold start: the book session is
                 // still being restored — GenVM already has the book, PlaybackVM
-                // gets it only when preparePlayback/ensureInitialized arrives).
+                // gets it only when loadQueue/ensureInitialized arrives).
                 // Do NOT drop the command: keep it pending so it executes once
                 // the queue is populated (the next uiState emission triggers
                 // executePendingSeek via observeExternalNavigation /
@@ -591,28 +412,22 @@ class PlaybackViewModel(
                 pendingExternalSeek = ActivePosition(chapterId, sceneId, unitId, sceneKey, unitIndex)
                 return
             }
-            // Refresh scene queue from book JSON
+            // Refresh the queue from GET /playback-queue (the only queue source)
             viewModelScope.launch {
-                val bookData = runCatching { _repository.getBook(bookId) }.getOrNull()
-                if (bookData != null) {
-                    // Thin-client: server-computed flat scene list (with legacy fallback)
-                    val allScenes = bookData.sceneRefs()
-                    val allKeys = allScenes.map { "${it.chapterId}:${it.sceneId}" }
-                    val newIdx = allKeys.indexOf(sceneKey)
-                    if (newIdx >= 0) {
-                        // Update queue with all scenes
-                        sceneQueue.clear()
-                        sceneQueue.addAll(allKeys)
-                        currentIndex = newIdx
-                        _uiState.update { it.copy(missingIuPosition = null) }
-                        pendingExternalSeek = ActivePosition(chapterId, sceneId, unitId, sceneKey, unitIndex)
-                        Log.i(TAG, "seekToPosition: found $sceneKey at index $newIdx after refresh")
-                    } else {
-                        Log.w(TAG, "seekToPosition: still not found after refresh")
-                        _uiState.update { it.copy(missingIuPosition = ActivePosition(chapterId, sceneId, unitId, null, unitIndex)) }
-                        pendingExternalSeek = null
-                    }
+                val queue = runCatching { _repository.getPlaybackQueue(bookId) }.getOrNull()
+                val allScenes = queueRefs(queue)
+                val allKeys = allScenes.map { "${it.chapterId}:${it.sceneId}" }
+                val newIdx = allKeys.indexOf(sceneKey)
+                if (newIdx >= 0) {
+                    sceneQueue.clear()
+                    sceneQueue.addAll(allKeys)
+                    queueRefsByKey = allScenes.associateByTo(HashMap()) { "${it.chapterId}:${it.sceneId}" }
+                    currentIndex = newIdx
+                    _uiState.update { it.copy(missingIuPosition = null) }
+                    pendingExternalSeek = ActivePosition(chapterId, sceneId, unitId, sceneKey, unitIndex)
+                    Log.i(TAG, "seekToPosition: found $sceneKey at index $newIdx after queue reload")
                 } else {
+                    Log.w(TAG, "seekToPosition: still not found after queue reload — not playable")
                     _uiState.update { it.copy(missingIuPosition = ActivePosition(chapterId, sceneId, unitId, null, unitIndex)) }
                     pendingExternalSeek = null
                 }
@@ -630,66 +445,120 @@ class PlaybackViewModel(
     }
 
     /**
-     * Ensure the player is initialized with chunk data for [targetBookId].
-     * Fetches chunks from the backend and calls [preparePlayback] if [bookId] is blank.
-     * Safe to call multiple times — no-op if already initialized.
+     * Ensure the player is initialized for [targetBookId] (VBook 5): the queue
+     * comes from GET /playback-queue only. Safe to call multiple times — a
+     * no-op when the same book is already loaded.
      */
     fun ensureInitialized(targetBookId: String, targetBuildId: String) {
         if (bookId.isNotBlank() && bookId == targetBookId) {
-            Log.i(TAG, "ensureInitialized: already initialized for $targetBookId (${sceneQueue.size} scenes)")
+            Log.i(TAG, "ensureInitialized: already initialized for $targetBookId (${sceneQueue.size} elements)")
             return
         }
         Log.i(TAG, "ensureInitialized: need init for $targetBookId build=$targetBuildId")
+        loadQueue(targetBookId, targetBuildId)
+    }
+
+    /**
+     * (Re)load the book's queue from GET /playback-queue — the only source of
+     * order, labels, readiness, durations, versioned media URLs and the
+     * background. A soft refresh (generation finished) keeps the current
+     * position by scene key; the background follows the queue (web
+     * playbackStore.loadQueue parity).
+     */
+    fun loadQueue(targetBookId: String, targetBuildId: String, softRefresh: Boolean = false) {
         viewModelScope.launch {
-            val scenes = mutableListOf<SceneRef>()
-            var coverScene: SceneRef? = null
-
-            // Thin-client: server-computed flat scene list (with legacy fallback)
-            val bookData = runCatching { _repository.getBook(targetBookId) }.getOrNull()
-            if (bookData != null) {
-                scenes.addAll(bookData.sceneRefs())
-                coverScene = scenes.firstOrNull { it.sceneType == "cover" }
+            val queue = runCatching { _repository.getPlaybackQueue(targetBookId) }.getOrElse { e ->
+                Log.w(TAG, "loadQueue: playback-queue failed for $targetBookId: ${e.message}")
+                return@launch
             }
+            applyQueue(targetBookId, queue.build_id.ifBlank { targetBuildId }, queue, softRefresh)
+            Log.i(TAG, "loadQueue: ${sceneQueue.size}/${queue.total} playable elements (background=${queue.background?.image != null})")
+            backgroundUrl = queue.background?.image
+            loadBackgroundIntoState(targetBookId, backgroundUrl)
+        }
+    }
 
-            Log.i(TAG, "ensureInitialized: built ${scenes.size} scenes from book JSON")
-            preparePlayback(targetBookId, targetBuildId, scenes)
+    /** Map the server queue to the engine: playable elements only, in order. */
+    private fun applyQueue(bookId: String, buildId: String, queue: PlaybackQueue, softRefresh: Boolean) {
+        val scenes = queueRefs(queue)
+        val keys = scenes.map { "${it.chapterId}:${it.sceneId}" }
+        val prevBookId = this.bookId
+        val currentKey = sceneQueue.getOrNull(currentIndex)
+        val newIndex = if (bookId == prevBookId && currentKey != null) keys.indexOf(currentKey) else -1
 
-            // Load cover from first scene
-            val firstScene = coverScene ?: scenes.firstOrNull()
-            if (firstScene != null) {
-                loadCoverIntoState(firstScene.chapterId, firstScene.sceneId)
+        preloadCache.clear()
+        preloadJobs.clear()
+        this.bookId = bookId
+        this.buildId = buildId
+        sceneQueue.clear()
+        sceneQueue.addAll(keys)
+        queueRefsByKey = scenes.filter { it.chapterId != null && it.sceneId != null }
+            .associateByTo(HashMap()) { "${it.chapterId}:${it.sceneId}" }
+
+        // A soft refresh keeps the position by scene key (an element may have
+        // appeared or disappeared); a new book starts at the first element.
+        currentIndex = if (newIndex >= 0) newIndex else 0
+        // VBook 5: no media-cache wipe — every URL carries its content version,
+        // so a changed element is a different URL (a cache miss). A soft refresh
+        // with the player paused re-fetches the current element on resume.
+        _repository.clearStoryboardCache()
+        if (softRefresh && newIndex < 0) currentIndex = 0
+        if (softRefresh) {
+            pendingSceneAudio = null
+            pendingSceneVideo = null
+            pendingSceneIuSequence = null
+            pendingSceneHasVideo = false
+            needsContentRefresh = true
+            if (_uiState.value.phase == PlayerPhase.PLAYING) {
+                _uiState.update { it.copy(phase = PlayerPhase.SCENE_READY) }
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                phase = if (keys.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
+                missingIuPosition = null
+            )
+        }
+
+        // A unit tap that arrived before the queue (cold start) is executed
+        // here, synchronously with the queue being ready, so the user pressing
+        // Start can never race it with playSceneQueue (the reported "first unit
+        // plays instead of the selected one"). Web parity.
+        val deferred = pendingExternalSeek
+        if (deferred != null) {
+            val deferredIdx = deferred.chunkId?.let { keys.indexOf(it) } ?: -1
+            if (deferredIdx >= 0) {
+                currentIndex = deferredIdx
+                executePendingSeek()
+            } else {
+                Log.w(TAG, "loadQueue: deferred seek target ${deferred.chunkId} not in queue — dropping")
+                pendingExternalSeek = null
             }
         }
     }
 
-    private suspend fun loadCoverIntoState(chapterId: String?, sceneId: String?) {
-        val chId = chapterId ?: return
-        val scId = sceneId ?: return
+    /** Background before the start = the cover picture from the queue
+     *  (background.image, versioned URL); none → the curtains (решение 15). */
+    private suspend fun loadBackgroundIntoState(bId: String, url: String?) {
+        if (url == null) {
+            if (bookId == bId) _uiState.update { it.copy(backgroundImage = null) }
+            return
+        }
         val bitmap = runCatching {
-            val sb = _repository.getSceneStoryboard(bookId, chId, scId, buildId)
-            if (sb.ius.isNotEmpty()) {
-                val iu = sb.ius.first()
-                val imgBytes = _repository.getIuImage(
-                    bookId,
-                    chId,
-                    scId,
-                    iu.unit_id,
-                    sb.build_id.ifBlank { buildId }
-                )
-                MediaDecoder.decodeBitmap(imgBytes)
-            } else null
-        }.getOrElse {
-            Log.w(TAG, "loadCoverIntoState: failed to load cover for $chapterId/$sceneId")
-            null
+            MediaDecoder.decodeBitmap(_repository.getMediaByUrl(url, "image"))
+        }.getOrNull()
+        if (bitmap == null) {
+            Log.w(TAG, "loadBackgroundIntoState: background picture not available — curtains")
+            if (bookId == bId) _uiState.update { it.copy(backgroundImage = null) }
+            return
         }
-        if (bitmap != null) {
-            setCoverImage(bitmap)
-        }
+        if (bookId == bId) _uiState.update { it.copy(backgroundImage = bitmap) }
     }
 
     fun executePendingSeek() {
         val seek = pendingExternalSeek ?: return
-        // Cold-start deferral: the tap may arrive before preparePlayback
+        // Cold-start deferral: the tap may arrive before loadQueue
         // populated the queue (book session restore still in flight). Keep the
         // command pending — the next uiState emission (SCENE_READY after init)
         // re-triggers this via observeExternalNavigation / checkPendingExternalSeek.
@@ -768,6 +637,8 @@ class PlaybackViewModel(
         preloadCache.clear()
         preloadJobs.clear()
         sceneQueue.clear()
+        queueRefsByKey.clear()
+        backgroundUrl = null
         currentIndex = 0
         currentUnitIndex = 0
         pendingExternalUnitId = null
@@ -815,6 +686,7 @@ class PlaybackViewModel(
         }
         // Remove from scene queue
         sceneQueue.removeAll { it in deleted }
+        queueRefsByKey.keys.removeAll { it in deleted }
         // Clamp current index
         if (currentIndex >= sceneQueue.size) {
             currentIndex = maxOf(0, sceneQueue.size - 1)
@@ -869,7 +741,7 @@ class PlaybackViewModel(
         val cached = preloadCache.remove("${buildId}_$sceneKey")
         if (cached != null) {
             Log.i(TAG, "playNext: using preloaded data for $sceneKey")
-            emitScene(cached.audioBytes, cached.videoBytes, cached.iuSequence, cached.hasVideo, cached.videoVersion)
+            emitScene(cached.audioBytes, cached.videoBytes, cached.iuSequence, cached.hasVideo)
             preloadAhead()
             return
         }
@@ -882,7 +754,7 @@ class PlaybackViewModel(
             val cachedAfter = preloadCache.remove("${buildId}_$sceneKey")
             if (cachedAfter != null) {
                 Log.i(TAG, "playNext: preload completed for $sceneKey")
-                emitScene(cachedAfter.audioBytes, cachedAfter.videoBytes, cachedAfter.iuSequence, cachedAfter.hasVideo, cachedAfter.videoVersion)
+                emitScene(cachedAfter.audioBytes, cachedAfter.videoBytes, cachedAfter.iuSequence, cachedAfter.hasVideo)
                 preloadAhead()
                 return@launch
             }
@@ -901,19 +773,18 @@ class PlaybackViewModel(
 
             Log.i(TAG, "delivering scene $sceneKey")
             _uiState.update { it.copy(previewImage = null) }
-            emitScene(sceneData.audioBytes, sceneData.videoBytes, sceneData.iuSequence, sceneData.hasVideo, sceneData.videoVersion)
+            emitScene(sceneData.audioBytes, sceneData.videoBytes, sceneData.iuSequence, sceneData.hasVideo)
             preloadAhead()
         }
     }
 
-    private fun emitScene(audio: ByteArray, video: ByteArray?, iuSequence: List<IuImageItem>?, hasVideo: Boolean = false, videoVersion: Long = 0) {
+    private fun emitScene(audio: ByteArray, video: ByteArray?, iuSequence: List<IuImageItem>?, hasVideo: Boolean = false) {
         val seq = ++sceneSeqCounter
-        Log.i(TAG, "emitScene #$seq: audio=${audio.size}B ius=${iuSequence?.size ?: 0} hasVideo=$hasVideo v=$videoVersion → PLAYING")
+        Log.i(TAG, "emitScene #$seq: audio=${audio.size}B ius=${iuSequence?.size ?: 0} hasVideo=$hasVideo → PLAYING")
         pendingSceneAudio = audio
         pendingSceneVideo = video
         pendingSceneIuSequence = iuSequence
         pendingSceneHasVideo = hasVideo
-        currentVideoVersion = videoVersion
         // A new scene clears the previous scene's message (web emitScene parity).
         _uiState.update { it.copy(phase = PlayerPhase.PLAYING, chunkSequence = seq, errorMessage = null) }
     }
@@ -967,74 +838,81 @@ class PlaybackViewModel(
         }
     }
 
+    /**
+     * Everything comes from the QUEUE ELEMENT (VBOOK_V5_API.md §4.1, thin
+     * client): ready audio = its versioned URL (no URL → silent element), a
+     * scene's storyboard = its versioned URL (units, text, timings, unit
+     * pictures with their readiness), a page = ONE picture for its whole
+     * duration_sec (no picture → curtains, решение 15). There is no
+     * GET /status anymore — readiness is the server's word.
+     */
     private suspend fun fetchSceneData(sceneKey: String): PreloadedScene = coroutineScope {
-        val chId = sceneKey.substringBefore(':')
-        val scId = sceneKey.substringAfter(':')
-        Log.d(TAG, "fetchSceneData: $sceneKey")
+        val ref = queueRefsByKey[sceneKey]
+            ?: throw Exception("Element $sceneKey is not in the playback queue")
+        Log.d(TAG, "fetchSceneData: $sceneKey kind=${ref.kind} duration=${ref.durationSec}")
 
-        // Check scene status from backend — scene-based endpoint, no chunk dependency
-        val status = runCatching {
-            _repository.getSceneStatus(bookId, chId, scId, buildId)
-        }.getOrNull()
-
-        // Only a failed STATUS request is an error (transport — retryWithBackoff
-        // in playNext re-tries). Audio NOT ready (pending / failed / no
-        // placeholder file) is a placeholder scene: empty audio + the
-        // storyboard units on their server duration_ms (PlayerSceneFallback.kt).
-        // Nothing is cached for it, so ready audio that appears while the book
-        // is open is picked up on the next entry into the scene.
-        if (status == null) {
-            Log.w(TAG, "fetchSceneData: status check failed for $sceneKey — will retry")
-            throw Exception("Scene status unavailable for $sceneKey")
+        val audioDeferred = async {
+            ref.audioUrl?.let { url ->
+                runCatching {
+                    _repository.getMediaByUrl(url, "audio").also {
+                        Log.i(TAG, "audio fetched for $sceneKey: ${it.size} bytes")
+                    }
+                }.getOrElse { e ->
+                    Log.w(TAG, "audio not available for $sceneKey: ${e.message} — silent element")
+                    byteArrayOf()
+                }
+            } ?: byteArrayOf()
         }
-        if (!status.audio_ready) {
-            Log.i(TAG, "fetchSceneData: audio not ready for $sceneKey — placeholder scene")
+
+        if (ref.kind == "page") {
+            val durationMs = ((ref.durationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            val imageDeferred = async {
+                ref.imageUrl?.let { url ->
+                    runCatching {
+                        MediaDecoder.decodeBitmap(_repository.getMediaByUrl(url, "image"))
+                    }.getOrNull()
+                }
+            }
+            val audio = audioDeferred.await()
+            val image = imageDeferred.await()
             return@coroutineScope PreloadedScene(
-                byteArrayOf(), null, fetchIuSequence(chId, scId),
-                hasVideo = status.video_ready,
-                videoVersion = status.video_version
+                audio, null,
+                listOf(
+                    IuImageItem(
+                        bitmap = image,
+                        durationMs = durationMs,
+                        unitId = null,
+                        text = null,
+                        status = if (image != null) IuStatus.READY else IuStatus.CURTAINS,
+                        startMs = 0L
+                    )
+                )
             )
         }
 
-        val audioDeferred = async {
-            runCatching {
-                _repository.getSceneAudio(bookId, chId, scId, buildId).also {
-                    Log.i(TAG, "audio fetched for $sceneKey: ${it.size} bytes")
-                }
-            }.getOrElse { e ->
-                Log.w(TAG, "audio not ready yet for $sceneKey: ${e.message}")
-                byteArrayOf()
-            }
-        }
-        val iuDeferred = async { fetchIuSequence(chId, scId) }
-
+        val iuDeferred = async { fetchIuSequence(ref) }
         val audio = audioDeferred.await()
         val iuSequence = iuDeferred.await()
 
-        // NOTE: the whole-scene VIDEO is intentionally NOT part of the bundle —
-        // it is fetched on demand by ensureSceneVideo() only when the scene
-        // actually plays with the video layer enabled (saves ~43 MB per
-        // preloaded/skipped scene). hasVideo carries status.video_ready so the
-        // player knows a video exists without downloading it; videoVersion
-        // (backend file mtime) versions the video cache key so a regenerated
-        // video is never served from the stale disk cache.
-        PreloadedScene(
-            audio, null, iuSequence,
-            hasVideo = status.video_ready,
-            videoVersion = status.video_version
-        )
+        // The whole-scene VIDEO is streamed on demand from its versioned queue
+        // URL (ensureSceneVideo) — never downloaded as part of the bundle.
+        PreloadedScene(audio, null, iuSequence, hasVideo = !ref.videoUrl.isNullOrBlank())
     }
 
-    private suspend fun fetchIuSequence(chapterId: String, sceneId: String): List<IuImageItem> {
+    /** Storyboard by the queue's versioned URL → each unit picture by its own
+     *  versioned URL when the server says it is ready; otherwise the "not
+     *  generated" placeholder (never skip the index — DONT_DO #3). */
+    private suspend fun fetchIuSequence(ref: SceneRef): List<IuImageItem> {
+        val url = ref.storyboardUrl ?: return emptyList()
         return runCatching {
-            val storyboard = _repository.getSceneStoryboard(bookId, chapterId, sceneId, buildId)
-            Log.i(TAG, "[UNITS] scene $chapterId/$sceneId storyboard: ${storyboard.ius.size} IUs")
+            val storyboard = _repository.getStoryboardByUrl(url)
+            Log.i(TAG, "[UNITS] ${ref.chapterId}/${ref.sceneId} storyboard: ${storyboard.ius.size} IUs")
             if (storyboard.ius.isNotEmpty()) {
                 coroutineScope {
                     storyboard.ius.map { iu ->
                         async {
                             // N1: duration_ms is server-computed (interval → estimate → default);
-                            // the client no longer re-derives it. If the server ever omits it
+                            // the client never re-derives it. If the server ever omits it
                             // (contract violation), log and use a minimal floor rather than a
                             // silent magic default that hides the missing field.
                             val durationMs = iu.duration_ms ?: run {
@@ -1042,12 +920,16 @@ class PlaybackViewModel(
                                 200L
                             }
                             val iuText = iu.text
-                            runCatching {
-                                Log.d(TAG, "fetching IU image: ${iu.unit_id} (dur=$durationMs ms)")
-                                val imgBytes = _repository.getIuImage(bookId, chapterId, sceneId, iu.unit_id, buildId)
-                                val bmp = withContext(Dispatchers.Default) { MediaDecoder.decodeBitmap(imgBytes) }
+                            val image = iu.image
+                            val bmp = if (image?.state == "ready" && !image.url.isNullOrBlank()) {
+                                runCatching {
+                                    val bytes = _repository.getMediaByUrl(image.url!!, "image")
+                                    withContext(Dispatchers.Default) { MediaDecoder.decodeBitmap(bytes) }
+                                }.getOrNull()
+                            } else null
+                            if (bmp != null) {
                                 IuImageItem(bmp, durationMs, iu.unit_id, iuText, IuStatus.READY, startMs = iu.start_ms)
-                            }.getOrNull() ?: run {
+                            } else {
                                 Log.w(TAG, "IU image NOT GENERATED: ${iu.unit_id} — using placeholder")
                                 IuImageItem(null, durationMs, iu.unit_id, iuText, IuStatus.NOT_GENERATED, startMs = iu.start_ms)
                             }
@@ -1055,7 +937,7 @@ class PlaybackViewModel(
                     }.awaitAll()
                 }
             } else {
-                Log.w(TAG, "storyboard empty: chapterId=$chapterId sceneId=$sceneId")
+                Log.w(TAG, "storyboard empty: ${ref.chapterId}/${ref.sceneId}")
                 emptyList()
             }
         }.getOrDefault(emptyList()).also {
@@ -1091,8 +973,9 @@ class PlaybackViewModel(
 
 data class PlaybackUiState(
     val phase: PlayerPhase = PlayerPhase.IDLE,
-    val coverImage: Bitmap? = null,
     val previewImage: Bitmap? = null,
+    /** Before the start: the queue's `background.image` (cover picture); null → curtains. */
+    val backgroundImage: Bitmap? = null,
     val errorMessage: String? = null,
     val chunkSequence: Long = 0,
     val missingIuPosition: ActivePosition? = null

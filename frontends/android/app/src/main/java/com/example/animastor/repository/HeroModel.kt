@@ -211,8 +211,9 @@ data class UnsupportedVbook(val version: String, val supported: Int)
 /** The parts of a chapter / scene the look resolver reads (Chapter / Scene of GET /book). */
 data class LookChapter(
     val chapter_id: String? = null,
-    val chapter_title: String? = null,
-    val display_number: Int? = null,
+    /** Ready server caption («Глава первая — Утро»); null for a `body` chapter. */
+    val display_label: String? = null,
+    val title: String? = null,
     val looks: Map<String, String>? = null,
     val scenes: List<LookScene>? = null,
 )
@@ -220,7 +221,8 @@ data class LookChapter(
 data class LookScene(
     val scene_id: String? = null,
     val scene_title: String? = null,
-    val display_index: Int? = null,
+    /** Ready server caption («Сцена 2»). */
+    val display_label: String? = null,
     val participants: List<String>? = null,
     val looks: Map<String, String>? = null,
     val look_patch: Map<String, LookPatch?>? = null,
@@ -253,14 +255,15 @@ data class ResolvedLook(
     val warnings: List<String>,
 )
 
+/** A place a look is in effect at — the server labels only (web LookPlace). */
 data class LookPlace(
     val chapterId: String,
     /** null — the whole chapter. */
     val sceneId: String?,
-    val chapterNumber: Int?,
-    val chapterTitle: String,
-    val sceneNumber: Int?,
-    val sceneTitle: String,
+    /** Chapter caption: display_label, else the title, else the id. */
+    val chapterLabel: String,
+    /** Scene caption: the scene title, else display_label, else the id; '' for the chapter row. */
+    val sceneLabel: String,
 )
 
 data class LookDraft(
@@ -775,19 +778,30 @@ object HeroModel {
      * Where each look of a hero is assigned: look id → chapters and scenes that
      * REFERENCE it. "base" lists scenes that force the base passport against their chapter.
      */
+    /** Caption of a chapter: the server display_label, then the title, then the id. */
+    fun lookChapterLabel(ch: LookChapter): String =
+        ch.display_label?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ch.title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (ch.chapter_id ?: "")
+
+    /** Caption of a scene: the scene title wins, then the server display_label, then the id. */
+    fun lookSceneLabel(sc: LookScene): String =
+        sc.scene_title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sc.display_label?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (sc.scene_id ?: "")
+
     fun lookUsage(chapters: List<LookChapter>?, heroId: String): Map<String, List<LookPlace>> {
         val out = LinkedHashMap<String, MutableList<LookPlace>>()
-        (chapters ?: emptyList()).forEachIndexed { ci, ch ->
-            val chapterId = ch.chapter_id ?: return@forEachIndexed
-            val number = ch.display_number ?: (ci + 1)
-            val title = ch.chapter_title ?: ""
+        (chapters ?: emptyList()).forEach chLoop@{ ch ->
+            val chapterId = ch.chapter_id ?: return@chLoop
+            val chapterLabel = lookChapterLabel(ch)
             ch.looks?.get(heroId)?.takeIf { it.isNotEmpty() }?.let {
-                out.getOrPut(it) { mutableListOf() } += LookPlace(chapterId, null, number, title, null, "")
+                out.getOrPut(it) { mutableListOf() } += LookPlace(chapterId, null, chapterLabel, "")
             }
-            (ch.scenes ?: emptyList()).forEachIndexed { si, sc ->
+            (ch.scenes ?: emptyList()).forEach scLoop@{ sc ->
                 val id = sc.looks?.get(heroId)
-                if (id.isNullOrEmpty() || sc.scene_id == null) return@forEachIndexed
-                out.getOrPut(id) { mutableListOf() } += LookPlace(chapterId, sc.scene_id, number, title, sc.display_index ?: (si + 1), sc.scene_title ?: "")
+                if (id.isNullOrEmpty() || sc.scene_id == null) return@scLoop
+                out.getOrPut(id) { mutableListOf() } += LookPlace(chapterId, sc.scene_id, chapterLabel, lookSceneLabel(sc))
             }
         }
         return out

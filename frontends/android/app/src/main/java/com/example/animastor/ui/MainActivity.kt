@@ -359,33 +359,15 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Coordinate between [GenerateViewModel] (generation) and
-     * [PlaybackViewModel] (player) by observing chunk-ready signals
-     * from the generation pipeline and forwarding them to the player.
-     *
-     * Cover image is included directly in [PlaybackPreparation.coverImage]
-     * and applied via [PlaybackViewModel.setCoverImage] for both initial
-     * load and soft refresh — no separate cover channel needed.
+     * [PlaybackViewModel] (player): the event names only the book, and the
+     * player (re)reads GET /playback-queue itself — order, labels, readiness,
+     * durations, versioned media URLs and the background all come from there.
      */
     private fun setupPlaybackCoordination() {
         lifecycleScope.launch {
             viewModel.playbackPrepared.collect { prep ->
-                Log.i("MainActivity", "playbackPrepared: book=${prep.bookId} scenes=${prep.scenes.size} cover=${prep.coverImage != null} soft=${prep.softRefresh}")
-                if (prep.softRefresh) {
-                    playbackViewModel.refreshContent(
-                        bookId = prep.bookId,
-                        buildId = prep.buildId,
-                        scenes = prep.scenes
-                    )
-                } else {
-                    playbackViewModel.preparePlayback(
-                        bookId = prep.bookId,
-                        buildId = prep.buildId,
-                        scenes = prep.scenes
-                    )
-                }
-                if (prep.coverImage != null) {
-                    playbackViewModel.setCoverImage(prep.coverImage)
-                }
+                Log.i("MainActivity", "playbackPrepared: book=${prep.bookId} soft=${prep.softRefresh}")
+                playbackViewModel.loadQueue(prep.bookId, prep.buildId, softRefresh = prep.softRefresh)
             }
         }
     }

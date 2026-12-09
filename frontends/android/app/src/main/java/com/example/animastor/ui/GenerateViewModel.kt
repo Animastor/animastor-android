@@ -24,12 +24,12 @@ import com.example.animastor.repository.SharedPrefsKeyValueStore
 import java.util.concurrent.ConcurrentHashMap
 import com.example.animastor.repository.DirtyScene
 import com.example.animastor.repository.FailedSceneRef
+import com.example.animastor.repository.firstElementPosition
+import com.example.animastor.repository.playbackOrder
 import com.example.animastor.repository.ImportTxtResponse
 import com.example.animastor.repository.LayerConfigUpdate
 import com.example.animastor.repository.ReorderChapter
 import com.example.animastor.repository.Repository
-import com.example.animastor.repository.SceneRef
-import com.example.animastor.repository.sceneRefs
 import com.example.animastor.util.MediaDecoder
 import com.example.animastor.util.SimpleDiskCache
 import java.io.File
@@ -77,14 +77,13 @@ class GenerateViewModel(
     // ── Shared playback data — consumed by MainActivity → PlaybackViewModel ─
 
     /**
-     * Emitted when new scenes are ready for playback (from book JSON order).
-     * The activity coordinator observes this and calls [PlaybackViewModel.preparePlayback].
+     * Emitted when playback should (re)read the book's queue. VBook 5: it names
+     * only the book (and whether it is a soft refresh) — the queue, the order,
+     * the background and the media URLs come from GET /playback-queue.
      */
     data class PlaybackPreparation(
         val bookId: String,
         val buildId: String,
-        val scenes: List<SceneRef>,
-        val coverImage: Bitmap? = null,
         val softRefresh: Boolean = false
     )
 
@@ -346,26 +345,26 @@ class GenerateViewModel(
         persistBuildId(bookData.manifest?.build_id ?: "")
         markOpened(id)
 
-        val scenes = bookData.sceneRefs()
-        val coverScene = scenes.firstOrNull { it.sceneType == "cover" }
-        val first = coverScene ?: scenes.firstOrNull()
+        // VBook 5: the position after opening is the FIRST element of the
+        // server's playback_order (usually the cover page).
+        val first = bookData.firstElementPosition()
         if (first != null) {
-            SharedPositionManager.navigateTo(chapterId = first.chapterId, sceneId = first.sceneId, unitIndex = 0)
+            SharedPositionManager.navigateTo(chapterId = first.first, sceneId = first.second, unitIndex = 0)
         } else {
             SharedPositionManager.navigateTo(chapterId = null, sceneId = null)
         }
-        val cover = if (coverScene != null && imageEnabled) loadCoverBitmap(coverScene.chapterId, coverScene.sceneId) else null
-        _playbackPrepared.tryEmit(PlaybackPreparation(bookId = id, buildId = buildId, scenes = scenes, coverImage = cover))
+        val hasElements = bookData.playbackOrder().isNotEmpty()
+        _playbackPrepared.tryEmit(PlaybackPreparation(bookId = id, buildId = buildId))
         _uiState.update {
             it.copy(
-                phase = if (scenes.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
+                phase = if (hasElements) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
                 previewImage = null,
-                coverImage = cover,
+                coverImage = null,
                 errorMessage = null
             )
         }
         val assets = runCatching { _repository.getAssetsState(id) }.getOrNull()
-        return if (scenes.isNotEmpty() && assets?.has_assets == true) OpenResult.Play else OpenResult.Generate
+        return if (hasElements && assets?.has_assets == true) OpenResult.Play else OpenResult.Generate
     }
 
     private val _navigationEvent = MutableSharedFlow<NavigationEvent>(extraBufferCapacity = 4)
@@ -526,6 +525,15 @@ class GenerateViewModel(
     private val _layerConfigSaving = MutableStateFlow(false)
     val layerConfigSavingFlow: StateFlow<Boolean> = _layerConfigSaving.asStateFlow()
 
+    /** VBook 5: PUT /layer-config of a book without a `books` row → 409
+     *  `book_not_registered`. The screen says so in plain words (i18n key). */
+    private val _layerConfigError = MutableStateFlow<String?>(null)
+    val layerConfigErrorFlow: StateFlow<String?> = _layerConfigError.asStateFlow()
+
+    fun consumeLayerConfigError() {
+        _layerConfigError.value = null
+    }
+
     private val layerSync = LayerConfigSync(
         initial = LayerFlags(
             audio = _audioEnabled.value,
@@ -669,7 +677,7 @@ class GenerateViewModel(
         runCatching { _repository.getAssetsState(currentBookId) }
             .onSuccess { state ->
                 _hasAssets.value = state.has_assets
-                Log.d(TAG, "refreshAssetsState: has_assets=${state.has_assets} (audio=${state.audio_ready}/${state.total_chunks})")
+                Log.d(TAG, "refreshAssetsState: has_assets=${state.has_assets} (audio=${state.audio_ready}/${state.total}, pages=${state.pages?.total})")
             }
             .onFailure { e ->
                 Log.w(TAG, "refreshAssetsState failed: ${e.message}")
@@ -679,12 +687,24 @@ class GenerateViewModel(
     private suspend fun persistLayerFlags(flags: LayerFlags) {
         val currentBookId = bookId
         if (currentBookId.isBlank()) return
-        val cfg = _repository.putLayerConfig(currentBookId, LayerConfigUpdate(
-            audio_enabled = flags.audio,
-            image_enabled = flags.image,
-            video_enabled = flags.video,
-            vbook_enabled = flags.vbook
-        ))
+        val cfg = try {
+            _repository.putLayerConfig(currentBookId, LayerConfigUpdate(
+                audio_enabled = flags.audio,
+                image_enabled = flags.image,
+                video_enabled = flags.video,
+                vbook_enabled = flags.vbook
+            ))
+        } catch (e: retrofit2.HttpException) {
+            // 409 book_not_registered: the book has no `books` row — the same key
+            // as web (`layer_config_not_registered`), never the server's English.
+            if (e.code() == 409) {
+                val body = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+                if (body?.contains("book_not_registered") == true) {
+                    _layerConfigError.value = "layer_config_not_registered"
+                }
+            }
+            throw e
+        }
         Log.i(TAG, "persistLayerConfig: a=${cfg.audio_enabled} i=${cfg.image_enabled} v=${cfg.video_enabled} vb=${cfg.vbook_enabled}")
     }
 
@@ -695,6 +715,8 @@ class GenerateViewModel(
         val scope: String,
         val chapterId: String?,
         val sceneId: String?,
+        /** The chapter of the current page (null for the cover) — `current_chapter` at `_pages`. */
+        val pageChapterId: String? = null,
         /** «Сгенерировать недостающее» = missing (default), «Перегенерировать» = all (ADR §11.2). */
         val mode: String = GenerateApiV2.MODE_MISSING,
     )
@@ -766,7 +788,10 @@ class GenerateViewModel(
                 // Generate API v2 (ADR §11.1): POST /generate, one client_action_id
                 // per click (the UserAction id); the answer is {command_id, existing,
                 // summary} — build_id is not read (there is none).
-                val body = GeneratorCommands.request(req.workerTypes, req.scope, req.chapterId, req.sceneId, clickAction, req.mode)
+                val body = GeneratorCommands.request(
+                    req.workerTypes, req.scope, req.chapterId, req.sceneId,
+                    clickAction, req.mode, req.pageChapterId
+                )
                     ?: throw IllegalStateException("no position for scope ${req.scope}")
                 _repository.generate(bookId, body)
             }.onSuccess { res ->
@@ -843,46 +868,12 @@ class GenerateViewModel(
         }
 
         viewModelScope.launch {
-            // Thin-client: server-computed flat scene list (with legacy fallback)
-            val scenes = mutableListOf<SceneRef>()
-            var coverChapterId: String? = null
-            var coverSceneId: String? = null
-            val bookData = runCatching { _repository.getBook(bookId) }.getOrNull()
-            if (bookData != null) {
-                scenes.addAll(bookData.sceneRefs())
-                scenes.firstOrNull { it.sceneType == "cover" }?.let { cover ->
-                    coverChapterId = cover.chapterId
-                    coverSceneId = cover.sceneId
-                }
-            }
-            if (scenes.isEmpty()) {
-                Log.w(TAG, "applyGenerationResults: book has 0 scenes — skipping playback refresh")
-                return@launch
-            }
-
-            // Load cover image for first scene
-            var cover: Bitmap? = null
-            val coverRef = if (coverChapterId != null) {
-                SceneRef(coverChapterId, coverSceneId!!, "cover")
-            } else scenes.first()
-            if (imageEnabled) {
-                cover = loadCoverBitmap(coverRef.chapterId, coverRef.sceneId)
-                if (cover == null) {
-                    for (retry in 1..5) {
-                        delay((1000L shl minOf(retry, 3)).coerceAtMost(5000))
-                        Log.i(TAG, "applyGenerationResults: retry $retry loading cover")
-                        cover = loadCoverBitmap(coverRef.chapterId, coverRef.sceneId)
-                        if (cover != null) break
-                    }
-                }
-            }
-
-            Log.i(TAG, "applyGenerationResults: emitting playbackPrepared (softRefresh) with ${scenes.size} scenes cover=${cover != null}")
+            // VBook 5: the event names only the book — the player re-reads
+            // GET /playback-queue itself (its URLs, order and readiness).
+            Log.i(TAG, "applyGenerationResults: emitting playbackPrepared (softRefresh) for $bookId")
             _playbackPrepared.tryEmit(PlaybackPreparation(
                 bookId = bookId,
                 buildId = buildId,
-                scenes = scenes,
-                coverImage = cover,
                 softRefresh = true
             ))
         }
@@ -1202,25 +1193,20 @@ class GenerateViewModel(
                         persistBuildId(importRes.build_id ?: "")
                         runCatching { _repository.snapshotBook(bId) }
 
-                        // Thin-client: server-computed flat scene list (with legacy fallback)
+                        // VBook 5: position after import = the first element of
+                        // the server's playback_order.
                         val bookData = runCatching { _repository.getBook(bId) }.getOrNull()
-                        val scenes = mutableListOf<SceneRef>()
-                        var coverScene: SceneRef? = null
-                        if (bookData != null) {
-                            scenes.addAll(bookData.sceneRefs())
-                            coverScene = scenes.firstOrNull { it.sceneType == "cover" }
-                        }
-
-                        val firstScene = coverScene ?: scenes.firstOrNull()
-                        if (firstScene != null) {
+                        val first = bookData?.firstElementPosition()
+                        if (first != null) {
                             SharedPositionManager.navigateTo(
-                                chapterId = firstScene.chapterId,
-                                sceneId = firstScene.sceneId,
+                                chapterId = first.first,
+                                sceneId = first.second,
                                 unitIndex = 0
                             )
                         } else {
                             SharedPositionManager.navigateTo(chapterId = null, sceneId = null)
                         }
+                        val hasElements = bookData?.playbackOrder()?.isNotEmpty() == true
 
                         _uiState.update {
                             it.copy(
@@ -1231,22 +1217,15 @@ class GenerateViewModel(
                             )
                         }
 
-                        val coverRef = coverScene ?: scenes.firstOrNull()
-                        val cover = if (coverRef != null && imageEnabled) {
-                            loadCoverBitmap(coverRef.chapterId, coverRef.sceneId)
-                        } else null
-
                         _playbackPrepared.tryEmit(PlaybackPreparation(
                             bookId = bId,
-                            buildId = buildId,
-                            scenes = scenes,
-                            coverImage = cover
+                            buildId = buildId
                         ))
 
-                        _uiState.update { it.copy(phase = if (scenes.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE) }
+                        _uiState.update { it.copy(phase = if (hasElements) PlayerPhase.SCENE_READY else PlayerPhase.IDLE) }
 
-                        // VBook: если есть сцены → Play, иначе → Generate
-                        if (scenes.isNotEmpty()) {
+                        // VBook: есть элементы → Play, иначе → Generate
+                        if (hasElements) {
                             _navigationEvent.tryEmit(
                                 NavigationEvent.NavigateToPlay("vbook_import_complete")
                             )
@@ -1274,30 +1253,23 @@ class GenerateViewModel(
                             )
                         )}
 
-                        // Thin-client: server-computed flat scene list (with legacy fallback)
+                        // Position = the first element of playback_order.
                         val bookForNav = runCatching { _repository.getBook(bId) }.getOrNull()
-                        val scenesFromTxt = mutableListOf<SceneRef>()
-                        if (bookForNav != null) {
-                            scenesFromTxt.addAll(bookForNav.sceneRefs())
-                        }
-
-                        // Navigate to first scene from book JSON
-                        val firstChapter = bookForNav?.chapters?.firstOrNull()
-                        val firstScene = firstChapter?.scenes?.firstOrNull()
-                        if (firstChapter != null && firstScene != null) {
+                        val first = bookForNav?.firstElementPosition()
+                        if (first != null) {
                             SharedPositionManager.navigateTo(
-                                chapterId = firstChapter.chapter_id,
-                                sceneId = firstScene.scene_id,
+                                chapterId = first.first,
+                                sceneId = first.second,
                                 unitIndex = 0
                             )
                         } else {
                             SharedPositionManager.navigateTo(chapterId = null, sceneId = null)
                         }
+                        val txtHasElements = bookForNav?.playbackOrder()?.isNotEmpty() == true
 
                         _playbackPrepared.tryEmit(PlaybackPreparation(
                             bookId = bId,
-                            buildId = buildId,
-                            scenes = scenesFromTxt
+                            buildId = buildId
                         ))
 
                         _generationCompleted = true
@@ -1305,7 +1277,7 @@ class GenerateViewModel(
                             importStage = ImportStage.DONE,
                             importProgress = 1f,
                             vbookProgress = VBookProgress(stage = VBookStage.IDLE),
-                            phase = if (scenesFromTxt.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
+                            phase = if (txtHasElements) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
                         )}
 
                         // TXT: если есть ассеты → Play (контент уже сгенерирован),
@@ -1321,7 +1293,7 @@ class GenerateViewModel(
                                 NavigationEvent.NavigateToGenerate("txt_import_complete")
                             )
                         }
-                        Log.i(TAG, "importBookFromFile (txt): ready with ${scenesFromTxt.size} scenes has_assets=$txtHasAssets")
+                        Log.i(TAG, "importBookFromFile (txt): ready, has_elements=$txtHasElements has_assets=$txtHasAssets")
                     }
                     else -> {
                         throw java.io.IOException("Unknown file format: ${importRes.format}")
@@ -1376,18 +1348,11 @@ class GenerateViewModel(
                 _unsupportedBook.value = null
 
                 val bookData = runCatching { _repository.getBook(bId) }.getOrNull()
-                val scenes = mutableListOf<SceneRef>()
-                var coverScene: SceneRef? = null
-                if (bookData != null) {
-                    scenes.addAll(bookData.sceneRefs())
-                    coverScene = scenes.firstOrNull { it.sceneType == "cover" }
-                }
-
-                val firstScene = coverScene ?: scenes.firstOrNull()
-                if (firstScene != null) {
+                val first = bookData?.firstElementPosition()
+                if (first != null) {
                     SharedPositionManager.navigateTo(
-                        chapterId = firstScene.chapterId,
-                        sceneId = firstScene.sceneId,
+                        chapterId = first.first,
+                        sceneId = first.second,
                         unitIndex = 0
                     )
                 } else {
@@ -1396,7 +1361,7 @@ class GenerateViewModel(
 
                 _uiState.update {
                     it.copy(
-                        phase = if (scenes.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
+                        phase = if (bookData?.playbackOrder()?.isNotEmpty() == true) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
                         previewImage = null,
                         coverImage = null,
                         errorMessage = null
@@ -1763,34 +1728,26 @@ class GenerateViewModel(
                 // while we were restoring — never clobber it with a stale
                 // warmup payload for the old book.
                 if (bookId != bid) return@launch
-                val scenes = bookData.sceneRefs()
-                val coverScene = scenes.firstOrNull { it.sceneType == "cover" }
-                val first = coverScene ?: scenes.firstOrNull()
+                val first = bookData.firstElementPosition()
                 if (first != null) {
                     SharedPositionManager.navigateTo(
-                        chapterId = first.chapterId,
-                        sceneId = first.sceneId,
+                        chapterId = first.first,
+                        sceneId = first.second,
                         unitIndex = 0
                     )
                 }
-                // Load the cover exactly like the import path, so a restored
-                // book shows its art instead of the curtains.
-                val cover = if (coverScene != null && imageEnabled) {
-                    loadCoverBitmap(coverScene.chapterId, coverScene.sceneId)
-                } else null
+                val hasElements = bookData.playbackOrder().isNotEmpty()
                 _playbackPrepared.tryEmit(PlaybackPreparation(
                     bookId = bid,
-                    buildId = buildId,
-                    scenes = scenes,
-                    coverImage = cover
+                    buildId = buildId
                 ))
                 _uiState.update {
                     it.copy(
-                        phase = if (scenes.isNotEmpty()) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
+                        phase = if (hasElements) PlayerPhase.SCENE_READY else PlayerPhase.IDLE,
                         errorMessage = null
                     )
                 }
-                Log.i(TAG, "restoreBookSession: restored $bid with ${scenes.size} scenes cover=${cover != null}")
+                Log.i(TAG, "restoreBookSession: restored $bid, has_elements=$hasElements")
             } else {
                 Log.w(TAG, "restoreBookSession: book $bid restored, but GET /book failed")
             }
@@ -1850,28 +1807,6 @@ class GenerateViewModel(
 
     fun setExportProgress(progress: Float) {
         _exportProgress.value = progress
-    }
-
-    private suspend fun loadCoverBitmap(chapterId: String?, sceneId: String?): Bitmap? {
-        val chId = chapterId ?: return null
-        val scId = sceneId ?: return null
-        return runCatching {
-            val sb = _repository.getSceneStoryboard(bookId, chId, scId, buildId)
-            if (sb.ius.isNotEmpty()) {
-                val iu = sb.ius.first()
-                val imgBytes = _repository.getIuImage(
-                    bookId,
-                    chId,
-                    scId,
-                    iu.unit_id,
-                    buildId
-                )
-                MediaDecoder.decodeBitmap(imgBytes)
-            } else null
-        }.getOrElse {
-            Log.w(TAG, "loadCoverBitmap: failed for $chapterId/$sceneId")
-            null
-        }
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -2099,7 +2034,7 @@ class GenerateViewModel(
         viewModelScope.launch {
             runCatching {
                 // Generate API v2: row ■ → {command_id}, section ■ → {layer}.
-                // VBook / cover are not orchestration layers — cancel-worker (задача H).
+                // VBook is not an orchestration layer — cancel-worker (задача H).
                 val body = GenerateApiV2.stopBody(type, taskId)
                 if (body != null) {
                     val res = _repository.generateStop(bookId, body)
@@ -2278,6 +2213,7 @@ class GenerateViewModel(
                 endChapterLabel = sw.end_chapter_label,
                 ready = ready,
                 total = sw.total,
+                countText = labels.itemsCountText(sw.items),
                 percent = if (done) 100 else sw.percent.coerceIn(0, 99),
                 done = done,
                 indeterminate = if (stopped) false else sw.indeterminate,
@@ -2303,7 +2239,6 @@ class GenerateViewModel(
             for (sw in panel.tasks) {
                 if (!sw.visible) continue
                 val label = when (sw.type) {
-                    "cover" -> labels.cover
                     "audio" -> labels.audio
                     "image" -> labels.image
                     "video" -> labels.video
@@ -2544,7 +2479,8 @@ sealed class ProgressPanelState {
  * Provided by the Activity (which has access to Android string resources).
  */
 data class TaskLabels(
-    val cover: String,
+    /** VBook 5 §5: «сцены N/M · страницы N/M» from by_layer[layer].items. */
+    val itemsCountText: (com.example.animastor.repository.GenItems?) -> String? = { null },
     val audio: String,
     val image: String,
     val video: String,
@@ -2678,18 +2614,16 @@ data class IuImageItem(
 enum class IuStatus {
     READY,
     NOT_GENERATED,
-    FAILED
+    FAILED,
+    /** A page whose picture is not ready (VBook 5) — the player shows the curtains. */
+    CURTAINS
 }
 
 class PreloadedScene(
     val audioBytes: ByteArray,
     val videoBytes: ByteArray?,
     val iuSequence: List<IuImageItem>,
-    val hasVideo: Boolean = false,
-    // Backend content version of the scene video — used to version the video
-    // cache key (?v= in the URL) so a regenerated video (same URL, new bytes)
-    // is not served from the stale disk cache.
-    val videoVersion: Long = 0
+    val hasVideo: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -2697,15 +2631,13 @@ class PreloadedScene(
         return audioBytes.contentEquals(other.audioBytes) &&
                videoBytes.contentEquals(other.videoBytes) &&
                iuSequence == other.iuSequence &&
-               hasVideo == other.hasVideo &&
-               videoVersion == other.videoVersion
+               hasVideo == other.hasVideo
     }
     override fun hashCode(): Int {
         var result = audioBytes.contentHashCode()
         result = 31 * result + (videoBytes?.contentHashCode() ?: 0)
         result = 31 * result + iuSequence.hashCode()
         result = 31 * result + if (hasVideo) 1 else 0
-        result = 31 * result + videoVersion.hashCode()
         return result
     }
 }

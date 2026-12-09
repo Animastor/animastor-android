@@ -85,11 +85,11 @@ class HeroLooksTest {
     @Test fun `lookUsage lists the places that reference each look, forced base scenes under base`() {
         val u = HeroModel.lookUsage(chapters, "yura")
         assertEquals(listOf("base", "beard", "coat"), u.keys.sorted())
-        assertEquals(listOf(LookPlace("ch-000002", null, 2, "", null, "")), u["coat"])
+        assertEquals(listOf(LookPlace("ch-000002", null, "Глава 2", "")), u["coat"])
         val beard = u["beard"]!!.single()
-        assertEquals("ch-000003", beard.chapterId); assertEquals("sc-000031", beard.sceneId); assertEquals("Зима", beard.chapterTitle); assertEquals(1, beard.sceneNumber)
+        assertEquals("ch-000003", beard.chapterId); assertEquals("sc-000031", beard.sceneId); assertEquals("Зима", beard.chapterLabel); assertEquals("Сцена 1", beard.sceneLabel)
         val forced = u["base"]!!.single()
-        assertEquals("ch-000002", forced.chapterId); assertEquals("sc-000022", forced.sceneId); assertEquals("Дома", forced.sceneTitle)
+        assertEquals("ch-000002", forced.chapterId); assertEquals("sc-000022", forced.sceneId); assertEquals("Дома", forced.sceneLabel)
         assertEquals(emptyMap<String, List<LookPlace>>(), HeroModel.lookUsage(chapters, "shop_women"))
         assertEquals(emptyMap<String, List<LookPlace>>(), HeroModel.lookUsage(null, "yura"))
     }

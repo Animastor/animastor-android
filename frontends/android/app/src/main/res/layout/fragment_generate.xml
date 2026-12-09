@@ -32,6 +32,17 @@
             android:orientation="vertical"
             android:paddingHorizontal="16dp">
 
+            <!-- VBook 5 §4.5: the server's assets-state summary (scenes /
+                 pages apart, placeholders); hidden when there is nothing. -->
+            <TextView
+                android:id="@+id/assetsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:textSize="12sp"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:visibility="gone" />
+
             <!-- ════════════════════════════════════════════════
                  GLOBAL SECTION — Generate All + Stop All
                  ════════════════════════════════════════════════ -->
