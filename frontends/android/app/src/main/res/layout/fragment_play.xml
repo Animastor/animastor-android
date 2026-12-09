@@ -64,15 +64,19 @@
             android:textSize="15sp"
             android:visibility="visible" />
 
-        <!-- IU not-generated overlay: shown when the selected IU / scene is not generated yet -->
+        <!-- IU not-generated badge: the current element of a PLAYABLE queue is not
+             generated. Top of the stage, never centred — it must not cover the
+             picture or the placeholder hint; with no playable element at all it is
+             hidden and only the «Генератор» hint shows (PlayOverlay.kt). -->
         <TextView
             android:id="@+id/iuMissingOverlay"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="12dp"
             android:gravity="center"
-            android:paddingHorizontal="24dp"
-            android:paddingVertical="16dp"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="8dp"
             android:background="@color/cinema_missing_bg"
             android:visibility="gone"
             android:text="@string/iu_not_generated"

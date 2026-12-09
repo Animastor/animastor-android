@@ -532,9 +532,23 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                         b.playButton.isEnabled = buttonEnabled
                         b.playButton.alpha = if (buttonEnabled) 1.0f else 0.4f
 
+                        // Placeholder / «Не сгенерировано» badge / status — one
+                        // decision (PlayOverlay.kt, web playOverlay.ts parity): no
+                        // playable element → only the centred hint; a playable
+                        // queue with a not-generated element → the badge at the top.
                         val missingPos = state.missingIuPosition
+                        val overlay = playOverlay(
+                            PlayOverlayInput(
+                                hasBook = playbackViewModel.bookId.isNotBlank() || generateViewModel.bookId.isNotBlank(),
+                                playableCount = playbackViewModel.sceneQueueSize,
+                                phase = state.phase,
+                                errorMessage = state.errorMessage,
+                                missingPosition = missingPos != null,
+                                iuMissing = false,
+                            )
+                        )
                         if (missingPos != null) {
-                            showMissingChunkOverlay(missingPos)
+                            showMissingChunkOverlay(missingPos, overlay)
                             return@collect
                         } else {
                             hideIuMissingPlaceholder()
@@ -651,23 +665,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                             b.mediaContainer.post { anchorFullscreenToImage() }
                         }
 
-                        if (state.phase == PlayerPhase.IDLE) {
-                            if (playbackViewModel.bookId.isBlank() && generateViewModel.bookId.isBlank()) {
-                                // No book opened in either ViewModel
-                                b.placeholderText.text = getString(R.string.play_placeholder)
-                                b.placeholderText.visibility = View.VISIBLE
-                            } else if (playbackViewModel.bookId.isBlank()) {
-                                // Book opened in GenVM but Player not yet initialized
-                                b.placeholderText.text = getString(R.string.play_placeholder_no_generation)
-                                b.placeholderText.visibility = View.VISIBLE
-                            } else {
-                                // Player initialized, show generate hint
-                                b.placeholderText.text = getString(R.string.play_generate_hint)
-                                b.placeholderText.visibility = View.VISIBLE
-                            }
-                        } else {
-                            b.placeholderText.visibility = View.INVISIBLE
-                        }
+                        applyOverlayTexts(b, overlay)
 
                         val loading = state.phase == PlayerPhase.LOADING_BOOK || state.phase == PlayerPhase.DOWNLOADING || state.phase == PlayerPhase.BUFFERING
                         b.previewOverlay.visibility = if (loading && state.backgroundImage != null) View.VISIBLE else View.GONE
@@ -675,22 +673,8 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
 
                         val errorMsg = state.errorMessage
                         if (errorMsg != null) {
-                            b.statusText.text = "Error: $errorMsg"
                             b.placeholderText.text = errorMsg
                             Log.w(TAG, "error in state: $errorMsg")
-                        } else when (state.phase) {
-                            PlayerPhase.LOADING_BOOK -> b.statusText.text = getString(R.string.play_loading)
-                            PlayerPhase.GENERATING, PlayerPhase.DOWNLOADING -> b.statusText.text = getString(R.string.play_loading)
-                            PlayerPhase.SCENE_READY -> b.statusText.text = getString(R.string.play_ready)
-                            PlayerPhase.PLAYING -> b.statusText.text = getString(R.string.play_playing)
-                            PlayerPhase.BUFFERING -> b.statusText.text = getString(R.string.play_loading)
-                            PlayerPhase.IDLE -> b.statusText.text = when {
-                                playbackViewModel.bookId.isBlank() && generateViewModel.bookId.isBlank() -> getString(R.string.empty_state)
-                                playbackViewModel.bookId.isBlank() -> getString(R.string.play_placeholder_no_generation)
-                                else -> getString(R.string.empty_state_book_loaded)
-                            }
-                            PlayerPhase.PAUSED -> b.statusText.text = getString(R.string.play_paused)
-                            PlayerPhase.IMPORTING_TXT -> b.statusText.text = getString(R.string.play_loading)
                         }
 
                         // Single source of truth: button matches state.phase.
@@ -1030,7 +1014,34 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         b.iuMissingOverlay.visibility = View.GONE
     }
 
-    private fun showMissingChunkOverlay(position: ActivePosition) {
+    private fun playText(key: PlayText): String = getString(
+        when (key) {
+            PlayText.PLAY_PLACEHOLDER -> R.string.play_placeholder
+            PlayText.PLAY_PLACEHOLDER_NO_GENERATION -> R.string.play_placeholder_no_generation
+            PlayText.PLAY_GENERATE_HINT -> R.string.play_generate_hint
+            PlayText.IU_NOT_GENERATED -> R.string.iu_not_generated
+            PlayText.PLAY_LOADING -> R.string.play_loading
+            PlayText.PLAY_READY -> R.string.play_ready
+            PlayText.PLAY_PLAYING -> R.string.play_playing
+            PlayText.PLAY_PAUSED -> R.string.play_paused
+            PlayText.EMPTY_STATE -> R.string.empty_state
+            PlayText.EMPTY_STATE_BOOK_LOADED -> R.string.empty_state_book_loaded
+        }
+    )
+
+    /** Centred placeholder + the single status line from [PlayOverlayModel]. */
+    private fun applyOverlayTexts(b: FragmentPlayBinding, overlay: PlayOverlayModel) {
+        val ph = overlay.placeholder
+        if (ph != null) {
+            b.placeholderText.text = playText(ph)
+            b.placeholderText.visibility = View.VISIBLE
+        } else {
+            b.placeholderText.visibility = View.INVISIBLE
+        }
+        b.statusText.text = overlay.statusError ?: playText(overlay.status)
+    }
+
+    private fun showMissingChunkOverlay(position: ActivePosition, overlay: PlayOverlayModel) {
         if (!isAdded) return
         val b = binding ?: return
         Log.w(TAG, "showMissingChunkOverlay: ${position.chapterId}/${position.sceneId}/${position.unitId}")
@@ -1045,16 +1056,17 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             transition(PlayerState.Idle)
             b.resultImage.setImageBitmap(null)
             b.resultImage.visibility = View.INVISIBLE
-            b.placeholderText.visibility = View.INVISIBLE
-            // Show cover as background fallback + overlay on top
+            // Show cover as background fallback; the badge (top of the stage)
+            // only when the queue has playable elements — with none, only the
+            // «Генератор» hint is shown (PlayOverlay.kt rule 1).
             val cover = playbackViewModel.uiState.value.backgroundImage
             if (cover != null) {
                 b.coverImage.setImageBitmap(cover)
                 b.coverImage.visibility = View.VISIBLE
             }
-            b.iuMissingOverlay.visibility = View.VISIBLE
+            b.iuMissingOverlay.visibility = if (overlay.badge == PlayBadge.TOP) View.VISIBLE else View.GONE
+            applyOverlayTexts(b, overlay)
             anchorFullscreenToImage()
-            b.statusText.text = getString(R.string.iu_not_generated)
             viewLifecycleOwner.lifecycleScope.launch {
                 SharedPositionManager.navigateTo(position)
             }
