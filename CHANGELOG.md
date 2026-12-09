@@ -3,6 +3,17 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.4.1 (28) — 2026-12-09 — плеер: «Не сгенерировано» не перекрывает подсказку (ветка `fix/player-not-generated-overlay`)
+
+- Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Подсказка и бейдж «Не сгенерировано»»; паритет —
+  `architecture/ANDROID_WEB_PARITY.md` (решение 2026-12-09), web `@animastor/web-player` 0.2.1.
+- В очереди `GET /playback-queue` нет ни одного `playable` → в центре только подсказка «Начните генерацию…
+  «Генератор»», без бейджа; строка статуса — одна: «Не сгенерировано» (не повторяет подсказку).
+- Есть играемые, а текущий элемент не сгенерирован → бейдж `iuMissingOverlay` вверху сцены
+  (`top|center_horizontal`, отступ 12dp), не по центру; статус — фаза плеера, без второго «Не сгенерировано».
+- Решение — чистая функция `ui/PlayOverlay.kt` (`playOverlay`), вход — число играемых из очереди и флаги движка;
+  готовность на клиенте не вычисляется. Тест `PlayOverlayTest` (те же случаи, что web `playOverlay.test.tsx`).
+
 ## 0.4.0 (27) — 2026-12-08 — VBook 5, шаг 5b: тонкий клиент (ветка `feat/vbook-v5`)
 
 - Нормативно — `animastor-docs` `05-frontend/VBOOK_V5_API.md` §1–§7; паритет — `architecture/ANDROID_WEB_PARITY.md`
