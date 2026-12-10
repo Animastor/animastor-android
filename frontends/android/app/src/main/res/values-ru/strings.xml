@@ -319,6 +319,7 @@
     <string name="progress_analysis_total_time">Общее время анализа: %1$s</string>
 
     <!-- IU not generated -->
+    <string name="play_draft">Черновик</string>
     <string name="iu_not_generated">Не сгенерировано</string>
     <string name="iu_status_label">Изображение ещё не готово</string>
     <string name="image_not_generated">Изображение не сгенерировано</string>

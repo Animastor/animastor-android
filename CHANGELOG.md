@@ -3,6 +3,28 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.5.0 (29) — 2026-12-10 — плеер: черновой просмотр несгенерированного (ветка `feat/player-preview`)
+
+- Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V5.md` решения 21 (поправка 10.12) и 23,
+  `05-frontend/VBOOK_V5_API.md` §4, `05-frontend/PLAYER_STATE.md` «Черновой просмотр»; паритет —
+  `architecture/ANDROID_WEB_PARITY.md` (решение 2026-12-10), web `@animastor/web-player` 0.3.0. Backend —
+  `@animastor/player` 0.4.0.
+- Очередь (`repository/BookModels.kt` `queueRefs`): элементы `GET /playback-queue` с `mode` `ready` или `preview`
+  (`none` пропускается; без `mode` — старый сервер — по `playable`). `SceneRef.preview`, `previewText`;
+  длительность черновика — `preview_duration_sec`; аудио и видео у черновика не запрашиваются.
+- Сцена-preview — тихий путь (`handleSilentChunk`): юниты сторибоарда на их `duration_ms`, субтитры,
+  «Не сгенерировано» на юните без картинки, затем следующий элемент. Страница-preview — шторы + `preview_text`
+  крупно по центру (`pageText` в `fragment_play.xml`, `pageUnit()`) на `preview_duration_sec`.
+- Метка «Черновик» (`draftLabel`, сверху слева, мелко), пока текущий элемент — черновик и плеер не IDLE;
+  подсказка «Начните генерацию…» — только если нет ни ready, ни preview (`PlayOverlay.kt`: `shownCount`,
+  `currentPreview` → `draft`).
+- Тихий путь: старт с юнита внешней перемотки (по id) или восстановленной позиции (таймлайн юнитов,
+  `silentUnitAt`), «позиционированная пауза» при внешней загрузке; при повороте позиция тихого элемента —
+  начало текущего юнита (`silentUnitStartMs`).
+- Тесты (JVM): `PlayerPreviewTest` (очередь ready/preview/none, старый сервер, страница-preview, сцена-preview,
+  позиция), `PlayOverlayTest` (черновик, подсказка). `testDebugUnitTest` 455/0; `./apk-build.sh release` —
+  BUILD SUCCESSFUL (lintVital).
+
 ## 0.4.1 (28) — 2026-12-09 — плеер: «Не сгенерировано» не перекрывает подсказку (ветка `fix/player-not-generated-overlay`)
 
 - Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Подсказка и бейдж «Не сгенерировано»»; паритет —

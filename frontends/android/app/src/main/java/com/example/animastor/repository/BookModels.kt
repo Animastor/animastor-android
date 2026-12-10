@@ -336,6 +336,12 @@ data class PlaybackQueueItem(
     val state: QueueState = QueueState(),
     val playable: Boolean = false,
     val duration_sec: Double? = null,
+    /** ready | preview | none (решение 21, поправка 10.12); null — server before player 0.4.0. */
+    val mode: String? = null,
+    /** Draft length of a preview element (seconds), else null. */
+    val preview_duration_sec: Double? = null,
+    /** A preview page: its text, shown over the curtains. */
+    val preview_text: String? = null,
     val audio: MediaRef? = null,
     // scene
     val scene_id: String? = null,
@@ -358,30 +364,47 @@ data class PlaybackQueue(
     val build_id: String = "",
     val total: Int = 0,
     val playable: Int = 0,
+    /** Elements in mode=preview (player 0.4.0+). */
+    val preview: Int? = null,
     val items: List<PlaybackQueueItem> = emptyList(),
     val background: QueueBackground? = null,
     val total_scenes: Int? = null,
     val windows_done: Boolean? = null
 )
 
+/** The element's mode; a server without `mode` (player < 0.4.0) → by `playable`. */
+fun PlaybackQueueItem.queueMode(): String = when (mode) {
+    "ready", "preview", "none" -> mode
+    else -> if (playable) "ready" else "none"
+}
+
 /**
- * The playable elements of the queue, in order (VBOOK_V5_API.md §4.1, решение
- * 21: the player plays `playable` and SKIPS the rest — no silence, no client
- * readiness). Pure — JVM-tested on the queue fixture of §4.1.
+ * The SHOWN elements of the queue, in order (VBOOK_V5_API.md §4.1, решение 21
+ * с поправкой 10.12): `ready` elements play their media; `preview` elements are
+ * drafts — a scene runs silently on its storyboard timer, a page shows its
+ * `preview_text` over the curtains, for `preview_duration_sec`; `none` is
+ * skipped. A draft never requests audio or video. Readiness stays the server's
+ * word (`playable` is not changed). Pure — JVM-tested.
+ * Web parity: @animastor/web-player 0.3.0 models.ts queueRefs.
  */
 fun queueRefs(queue: PlaybackQueue?): List<SceneRef> =
-    queue?.items.orEmpty().filter { it.playable }.map { it ->
+    queue?.items.orEmpty().mapNotNull { it ->
+        val mode = it.queueMode()
+        if (mode == "none") return@mapNotNull null
+        val preview = mode == "preview"
         SceneRef(
             chapterId = it.gen_chapter_id,
             sceneId = it.gen_scene_id,
             kind = it.kind,
             index = it.index,
             label = it.label,
-            audioUrl = it.audio?.url,
+            audioUrl = if (preview) null else it.audio?.url,
             storyboardUrl = if (it.kind == "scene") it.storyboard else null,
-            videoUrl = it.video?.url,
+            videoUrl = if (preview) null else it.video?.url,
             imageUrl = if (it.kind == "page") it.image else null,
-            durationSec = it.duration_sec
+            durationSec = if (preview) it.preview_duration_sec else it.duration_sec,
+            preview = preview,
+            previewText = if (preview && it.kind == "page") it.preview_text?.takeIf { t -> t.isNotBlank() } else null
         )
     }
 

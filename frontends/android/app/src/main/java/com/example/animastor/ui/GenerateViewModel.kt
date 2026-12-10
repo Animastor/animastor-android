@@ -2608,7 +2608,10 @@ data class IuImageItem(
     // scene yet — callers then fall back to cumulative durationMs. This is the
     // same anchor the Edit screen preview seeks to. The player seeks BOTH the
     // audio and the video to this value — there is no separate video timeline.
-    val startMs: Long? = null
+    val startMs: Long? = null,
+    // A draft page (mode=preview): its text, shown large over the curtains —
+    // not a subtitle (VBook 5 решение 21, поправка 10.12).
+    val pageText: String? = null
 )
 
 enum class IuStatus {

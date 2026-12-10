@@ -60,8 +60,12 @@ data class SceneRef(
     val videoUrl: String? = null,
     /** Ready page picture (versioned URL); null → curtains (решение 15). */
     val imageUrl: String? = null,
-    /** Exact duration (ready audio) or the page hold — the server's number. */
-    val durationSec: Double? = null
+    /** Exact duration (ready audio), the page hold, or the draft length — the server's number. */
+    val durationSec: Double? = null,
+    /** A draft (mode=preview): nothing is generated yet — shown silently. */
+    val preview: Boolean = false,
+    /** A draft page: its text over the curtains. */
+    val previewText: String? = null
 )
 
 /** Readiness counters of one layer (state → count). */
@@ -102,7 +106,8 @@ data class AssetsStateResponse(
     val audio_ready: Int = 0,
     val image_ready: Int = 0,
     val video_ready: Int = 0,
-    /** Elements whose audio is only the placeholder silence — NOT ready. */
+    /** Legacy (server < player 0.4.0): placeholder-silence elements. Решение 23 — no more
+     *  placeholders, the server no longer sends it (reads 0). */
     val audio_placeholder: Int = 0,
     val has_audio: Boolean = false,
     val has_image: Boolean = false,

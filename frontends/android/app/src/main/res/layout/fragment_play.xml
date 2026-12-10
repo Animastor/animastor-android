@@ -86,6 +86,41 @@
             android:textAllCaps="true"
             android:letterSpacing="0.08" />
 
+        <!-- Draft page (mode=preview, VBook 5 решение 21 поправка 10.12): the
+             page text, large in the centre over the curtains — not a subtitle. -->
+        <TextView
+            android:id="@+id/pageText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginHorizontal="32dp"
+            android:gravity="center"
+            android:visibility="gone"
+            android:textColor="@color/cinema_text_primary"
+            android:textSize="24sp"
+            android:lineSpacingMultiplier="1.15"
+            android:shadowColor="#CC000000"
+            android:shadowRadius="6"
+            android:fontFamily="serif" />
+
+        <!-- «Черновик»: the current element is a draft. Top-left and small —
+             never over the subtitles (bottom) or the badge (top centre). -->
+        <TextView
+            android:id="@+id/draftLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="12dp"
+            android:layout_marginStart="12dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:background="@color/cinema_missing_bg"
+            android:visibility="gone"
+            android:text="@string/play_draft"
+            android:textColor="@color/cinema_text_primary"
+            android:textSize="11sp"
+            android:alpha="0.8" />
+
         <!-- Subtitle Layer — current unit text overlay -->
         <TextView
             android:id="@+id/subtitleText"

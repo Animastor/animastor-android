@@ -378,6 +378,10 @@ class PlaybackViewModel(
     val currentSceneIndex: Int get() = currentIndex
     val sceneQueueSize: Int get() = sceneQueue.size
 
+    /** The current element is a draft (mode=preview) — the «Черновик» label. */
+    val currentIsPreview: Boolean
+        get() = getCurrentSceneKey()?.let { queueRefsByKey[it]?.preview } == true
+
     fun getPreloadedScene(index: Int): PreloadedScene? {
         if (index < 0 || index >= sceneQueue.size) return null
         val key = "${buildId}_${sceneQueue[index]}"
@@ -865,7 +869,6 @@ class PlaybackViewModel(
         }
 
         if (ref.kind == "page") {
-            val durationMs = ((ref.durationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
             val imageDeferred = async {
                 ref.imageUrl?.let { url ->
                     runCatching {
@@ -875,19 +878,7 @@ class PlaybackViewModel(
             }
             val audio = audioDeferred.await()
             val image = imageDeferred.await()
-            return@coroutineScope PreloadedScene(
-                audio, null,
-                listOf(
-                    IuImageItem(
-                        bitmap = image,
-                        durationMs = durationMs,
-                        unitId = null,
-                        text = null,
-                        status = if (image != null) IuStatus.READY else IuStatus.CURTAINS,
-                        startMs = 0L
-                    )
-                )
-            )
+            return@coroutineScope PreloadedScene(audio, null, listOf(pageUnit(ref, image)))
         }
 
         val iuDeferred = async { fetchIuSequence(ref) }

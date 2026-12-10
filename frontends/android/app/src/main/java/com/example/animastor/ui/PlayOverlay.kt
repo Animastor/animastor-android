@@ -4,19 +4,22 @@ package com.example.animastor.ui
 // centred placeholder, the «Не сгенерировано» badge and the status text.
 //
 // Thin client: the only readiness inputs are the server's — the number of
-// PLAYABLE elements of GET /playback-queue (`playableCount` =
+// SHOWN elements of GET /playback-queue (`shownCount` = mode ready or preview =
 // PlaybackViewModel.sceneQueueSize = queueRefs(queue).size) and the engine's
 // "the current element/unit is not generated" flags, which come from the
 // queue/storyboard states themselves. No readiness is derived here.
 //
 // Rules (fix/player-not-generated-overlay, 09.12.2026):
-//   1. No playable element → only the centred hint «Начните генерацию …
+//   1. No shown element (neither ready nor preview) → only the centred hint «Начните генерацию …
 //      «Генератор»»; no badge (it used to cover the hint); the status row says
 //      «Не сгенерировано» once — never the same text as the hint.
-//   2. Playable elements exist but the current one is not generated → the
+//   2. Shown elements exist but the current one is not generated → the
 //      badge at the TOP of the stage (fragment_play.xml iuMissingOverlay,
 //      top|center_horizontal); the status row shows the phase text.
-// Web parity: @animastor/web-player src/playOverlay.ts (0.2.1), same rules.
+//   3. (10.12.2026, решение 21 поправка) The current element is a draft
+//      (mode=preview) and the player is not idle → the «Черновик» label at
+//      the top-left (fragment_play.xml draftLabel) — clear of the subtitles.
+// Web parity: @animastor/web-player src/playOverlay.ts (0.3.0), same rules.
 // Pure JVM: no Android framework calls (unit-tested in PlayOverlayTest).
 
 /** Text keys; PlayFragment maps them to R.string (same names as the web keys). */
@@ -38,14 +41,16 @@ enum class PlayBadge { NONE, TOP }
 data class PlayOverlayInput(
     /** A book is open (player or generator view model). */
     val hasBook: Boolean,
-    /** Playable elements of GET /playback-queue (the server's `playable`). */
-    val playableCount: Int,
+    /** Shown elements of GET /playback-queue (mode ready or preview). */
+    val shownCount: Int,
     val phase: PlayerPhase,
     val errorMessage: String?,
     /** External seek to an element that is not in the playable queue. */
     val missingPosition: Boolean,
     /** The current unit has no generated picture. */
     val iuMissing: Boolean,
+    /** The current element is a draft (mode=preview). */
+    val currentPreview: Boolean = false,
 )
 
 data class PlayOverlayModel(
@@ -56,6 +61,8 @@ data class PlayOverlayModel(
     val status: PlayText,
     /** Literal error line for the status row ("Error: …"), or null. */
     val statusError: String?,
+    /** Show the «Черновик» label. */
+    val draft: Boolean = false,
 )
 
 private fun phaseStatus(i: PlayOverlayInput): PlayText = when (i.phase) {
@@ -69,7 +76,7 @@ private fun phaseStatus(i: PlayOverlayInput): PlayText = when (i.phase) {
 
 fun playOverlay(i: PlayOverlayInput): PlayOverlayModel {
     val error = i.errorMessage?.let { "Error: $it" }
-    val noPlayable = i.hasBook && i.playableCount == 0 && i.phase == PlayerPhase.IDLE
+    val noPlayable = i.hasBook && i.shownCount == 0 && i.phase == PlayerPhase.IDLE
     if (noPlayable) {
         return PlayOverlayModel(
             placeholder = PlayText.PLAY_PLACEHOLDER_NO_GENERATION,
@@ -88,5 +95,6 @@ fun playOverlay(i: PlayOverlayInput): PlayOverlayModel {
         badge = if (i.missingPosition || i.iuMissing) PlayBadge.TOP else PlayBadge.NONE,
         status = phaseStatus(i),
         statusError = error,
+        draft = i.hasBook && i.currentPreview && i.phase != PlayerPhase.IDLE,
     )
 }

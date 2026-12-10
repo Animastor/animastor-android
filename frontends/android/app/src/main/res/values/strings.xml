@@ -248,6 +248,7 @@
     <string name="progress_analysis_total_time">Total analysis time: %1$s</string>
 
     <!-- IU not generated -->
+    <string name="play_draft">Draft</string>
     <string name="iu_not_generated">Not generated</string>
     <string name="iu_status_label">Image not generated yet</string>
     <string name="image_not_generated">Image not generated</string>
