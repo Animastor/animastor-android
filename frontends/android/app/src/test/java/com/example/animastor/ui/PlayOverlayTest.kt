@@ -13,7 +13,7 @@ class PlayOverlayTest {
 
     private val base = PlayOverlayInput(
         hasBook = true,
-        playableCount = 0,
+        shownCount = 0,
         phase = PlayerPhase.IDLE,
         errorMessage = null,
         missingPosition = false,
@@ -58,7 +58,7 @@ class PlayOverlayTest {
 
     @Test
     fun playable_missingPosition_badgeOnTop_statusIsPhase() {
-        val m = playOverlay(base.copy(playableCount = 3, phase = PlayerPhase.SCENE_READY, missingPosition = true))
+        val m = playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.SCENE_READY, missingPosition = true))
         assertEquals(PlayBadge.TOP, m.badge)
         assertNull(m.placeholder)
         assertEquals(PlayText.PLAY_READY, m.status) // no second «Не сгенерировано»
@@ -66,14 +66,14 @@ class PlayOverlayTest {
 
     @Test
     fun playable_unitWithoutPicture_badgeOnTop() {
-        val m = playOverlay(base.copy(playableCount = 3, phase = PlayerPhase.PLAYING, iuMissing = true))
+        val m = playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.PLAYING, iuMissing = true))
         assertEquals(PlayBadge.TOP, m.badge)
         assertEquals(PlayText.PLAY_PLAYING, m.status)
     }
 
     @Test
     fun playable_allGenerated_noBadge() {
-        val m = playOverlay(base.copy(playableCount = 3, phase = PlayerPhase.PLAYING))
+        val m = playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.PLAYING))
         assertEquals(PlayBadge.NONE, m.badge)
     }
 
@@ -89,8 +89,34 @@ class PlayOverlayTest {
 
     @Test
     fun playableIdle() {
-        val m = playOverlay(base.copy(playableCount = 2))
+        val m = playOverlay(base.copy(shownCount = 2))
         assertEquals(PlayText.PLAY_GENERATE_HINT, m.placeholder)
         assertEquals(PlayText.EMPTY_STATE_BOOK_LOADED, m.status)
+    }
+
+    // ── 10.12.2026: draft (mode=preview), VBook 5 решение 21 поправка ──
+
+    @Test
+    fun previewOnlyQueue_noGeneratorHint_whenShown() {
+        // A book right after parsing: nothing ready, everything a draft → shown,
+        // so the «Начните генерацию…» hint is not the screen.
+        val m = playOverlay(base.copy(shownCount = 5, phase = PlayerPhase.PLAYING, currentPreview = true))
+        assertNull(m.placeholder)
+        assertEquals(true, m.draft)
+        assertEquals(PlayText.PLAY_PLAYING, m.status)
+    }
+
+    @Test
+    fun draftLabel_onlyOnAPreviewElement_andNotIdle() {
+        assertEquals(false, playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.PLAYING)).draft)
+        assertEquals(false, playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.IDLE, currentPreview = true)).draft)
+        assertEquals(true, playOverlay(base.copy(shownCount = 3, phase = PlayerPhase.PAUSED, currentPreview = true)).draft)
+        assertEquals(false, playOverlay(base.copy(hasBook = false, phase = PlayerPhase.PLAYING, currentPreview = true)).draft)
+    }
+
+    @Test
+    fun hint_onlyWhenNeitherReadyNorPreview() {
+        assertEquals(PlayText.PLAY_PLACEHOLDER_NO_GENERATION, playOverlay(base.copy(shownCount = 0)).placeholder)
+        assertEquals(PlayText.PLAY_GENERATE_HINT, playOverlay(base.copy(shownCount = 1)).placeholder)
     }
 }

@@ -540,11 +540,12 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                         val overlay = playOverlay(
                             PlayOverlayInput(
                                 hasBook = playbackViewModel.bookId.isNotBlank() || generateViewModel.bookId.isNotBlank(),
-                                playableCount = playbackViewModel.sceneQueueSize,
+                                shownCount = playbackViewModel.sceneQueueSize,
                                 phase = state.phase,
                                 errorMessage = state.errorMessage,
                                 missingPosition = missingPos != null,
                                 iuMissing = false,
+                                currentPreview = playbackViewModel.currentIsPreview,
                             )
                         )
                         if (missingPos != null) {
@@ -821,7 +822,9 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         // when the video layer is on — audio-only source otherwise (zero video
         // traffic, web parity).
         if (audio.isEmpty()) {
-            handleSilentChunk(iuSequence ?: emptyList())
+            handleSilentChunk(iuSequence ?: emptyList(), startAt = if (seekMs > 0 && seekToUnit == 0) {
+                silentUnitAt(iuSequence.orEmpty(), seekMs)
+            } else seekToUnit)
             return
         }
         currentAudioFile?.delete()
@@ -852,10 +855,26 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     // unitStartMs / unitEndMs / unitRevealGateMs / shouldRevealSeekVideo now
     // live in PlayerGate.kt (top-level, pure — unit-tested, T2.2).
 
-    /** Handle chunk with no audio — show IU images with timer-based cycling (e.g. Cover). */
-    private fun handleSilentChunk(iuSequence: List<IuImageItem>) {
+    /** Handle chunk with no audio — show IU images with timer-based cycling: a
+     *  draft (mode=preview) scene or page, or ready audio that failed to load.
+     *  Starts at the externally-selected unit (by id) or at the restored
+     *  position on the unit timeline (rotation); a pending external load stays
+     *  positioned & paused — the same rules as the audio path (web parity:
+     *  playbackStore handleSilentChunk, 0.3.0). */
+    private fun handleSilentChunk(iuSequence: List<IuImageItem>, startAt: Int? = null) {
         if (!isAdded) return
-        Log.i(TAG, "handleSilentChunk: ius=${iuSequence.size}")
+        val startIdx = (startAt ?: run {
+            val explicit = playbackViewModel.resolveUnitIndexForSequence(iuSequence)
+            val restoredMs = playbackViewModel.pendingSeekPositionMs
+            when {
+                explicit > 0 -> explicit
+                restoredMs > 0 -> silentUnitAt(iuSequence, restoredMs)
+                else -> 0
+            }
+        }).let { if (it in iuSequence.indices) it else 0 }
+        if (playbackViewModel.pendingSeekPositionMs > 0) playbackViewModel.pendingSeekPositionMs = -1
+        playbackViewModel.explicitVideoSeekPending = false
+        Log.i(TAG, "handleSilentChunk: ius=${iuSequence.size} start=$startIdx")
 
         // Stop any existing playback (silent scene = no merged audio source)
         currentAudioFile?.delete()
@@ -866,16 +885,23 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         transition(PlayerState.ShowingStoryboard)
         runCatching { videoPlayer?.pause() }
 
-        selectedUnit = SelectedUnit(iuSequence, 0)
+        selectedUnit = SelectedUnit(iuSequence, startIdx)
         playbackViewModel.currentIuSequence = iuSequence
-        playbackViewModel.currentUnitIndex = 0
+        playbackViewModel.currentUnitIndex = startIdx
 
         if (iuSequence.isNotEmpty()) {
-            showIuImage(iuSequence[0])
-            updateSubtitleIfEnabled(iuSequence[0].text)
+            showIuImage(iuSequence[startIdx])
+            updateSubtitleIfEnabled(iuSequence[startIdx].text)
         }
 
         transition(PlayerState.ShowingStoryboard)
+        if (pendingLoad) {
+            // External unit seek / rotation resume: positioned & paused.
+            pendingLoad = false
+            transition(PlayerState.Paused)
+            playbackViewModel.pausePlayback()
+            Log.i(TAG, "pending load — silent element stays positioned & paused")
+        }
         startSilentIuCycling()
         updateLayers()
     }
@@ -974,6 +1000,8 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     }
 
     private fun showIuImage(item: IuImageItem) {
+        // A draft page: its text over the curtains; anything else hides it.
+        setPageText(if (item.status == IuStatus.CURTAINS) item.pageText else null)
         when {
             item.bitmap != null && item.status == IuStatus.READY -> showIuImage(item.bitmap)
             // A page whose picture is not ready: the curtains (решение 15), not
@@ -990,8 +1018,22 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         }
     }
 
+    /** The text of a draft page, large in the centre over the curtains (not a subtitle). */
+    private fun setPageText(text: String?) {
+        val b = binding ?: return
+        if (text.isNullOrBlank()) {
+            b.pageText.visibility = View.GONE
+            return
+        }
+        b.pageText.text = text
+        b.pageText.visibility = View.VISIBLE
+        b.pageText.bringToFront()
+        b.draftLabel.bringToFront()
+    }
+
     private fun showIuMissingPlaceholder() {
         val b = binding ?: return
+        b.pageText.visibility = View.GONE
         try {
             b.resultImage.setImageBitmap(null)
             b.resultImage.visibility = View.INVISIBLE
@@ -1031,6 +1073,9 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
 
     /** Centred placeholder + the single status line from [PlayOverlayModel]. */
     private fun applyOverlayTexts(b: FragmentPlayBinding, overlay: PlayOverlayModel) {
+        // «Черновик» — top-left, clear of the subtitles (bottom) and the badge (top centre).
+        b.draftLabel.visibility = if (overlay.draft) View.VISIBLE else View.GONE
+        if (overlay.draft) b.draftLabel.bringToFront()
         val ph = overlay.placeholder
         if (ph != null) {
             b.placeholderText.text = playText(ph)
@@ -1771,6 +1816,7 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
         if (b != null) {
             b.resultImage.visibility = View.INVISIBLE
             b.subtitleText.visibility = View.GONE
+            b.pageText.visibility = View.GONE
             // Always hide curtains when stopping — they should never be visible
             // behind the cover image (backgroundImage uses centerInside which may have
             // transparent margins, revealing curtains underneath).
@@ -1860,7 +1906,11 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
     override fun onPause() {
         super.onPause()
         if (activity?.isChangingConfigurations == true) {
-            val pos = (videoPlayer?.currentPosition ?: 0).toLong()
+            val sel = selectedUnit
+            val pos = if (currentAudioFile == null && sel != null && sel.sequence.isNotEmpty()) {
+                // A silent element (draft): the start of its current unit on its timeline.
+                silentUnitStartMs(sel.sequence, sel.index)
+            } else (videoPlayer?.currentPosition ?: 0).toLong()
             if (pos > 0) playbackViewModel.savedPlaybackPositionMs = pos
             val b = binding
             if (b != null && b.resultImage.visibility == View.VISIBLE && b.resultImage.drawable != null) {

@@ -21,7 +21,8 @@ object VBookV5Fixtures {
 
     const val BOOK_ID = "bk-v5-fixture"
 
-    /** GET /playback-queue — the §4.1 example (ids shortened, versions intact). */
+    /** GET /playback-queue — the §4.1 example as a server BEFORE player 0.4.0 sent it
+     *  (no `mode`; the legacy `placeholder` state): the client falls back to `playable`. */
     val queueJson = """
     {
       "book_id": "bk-v5-fixture",
