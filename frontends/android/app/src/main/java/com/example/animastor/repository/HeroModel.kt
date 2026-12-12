@@ -936,11 +936,13 @@ object HeroModel {
     /** The verdict line of a portrait candidate + the machine codes to turn into words. */
     data class ImageCandidateLine(val key: String, val detail: List<String>)
 
-    fun imageCandidateLine(status: String?, verdict: String?, problems: List<String>?, error: String?): ImageCandidateLine = when {
+    fun imageCandidateLine(status: String?, verdict: String?, problems: List<String>?, error: String?, warnings: List<String>? = null): ImageCandidateLine = when {
         status == "pending" -> ImageCandidateLine("hero_img_cand_pending", emptyList())
         status == "failed" -> ImageCandidateLine("hero_img_cand_failed", listOfNotNull(error))
         verdict == "approved" -> ImageCandidateLine("hero_img_cand_approved", emptyList())
-        verdict == "review" -> ImageCandidateLine("hero_img_cand_review", problems ?: emptyList())
+        // A review has no problems: its reason is in `warnings` (face_share_review). The upload mark is a chip of its own.
+        verdict == "review" -> ImageCandidateLine("hero_img_cand_review",
+            ((problems ?: emptyList()) + (warnings ?: emptyList())).filter { it != "uploaded_not_checked" })
         else -> ImageCandidateLine("hero_img_cand_rejected", problems ?: emptyList())
     }
 

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.Uri
+import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -29,11 +30,14 @@ import com.example.animastor.repository.refFileName
 import com.example.animastor.repository.toLookChapter
 import com.example.animastor.repository.toLookScene
 import com.example.animastor.util.MediaDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 // ======================================================
@@ -79,6 +83,9 @@ class HeroCardDialog(
     /** The look whose portrait / candidates are shown (IMAGE_REFERENCES.md, stage 4). */
     private var selectedLook = HeroModel.BASE_LOOK
     private val imageBox = column(ctx)
+    private var stripScroll = 0
+    /** Cropped pictures by sha256: the 3 s poll re-renders the list, the files are not downloaded again. */
+    private val thumbs = LruCache<String, Bitmap>(32)
     private val refTexts = mutableMapOf<String, String>()
     private var uploadText = ""
     private var showInstruct = false
@@ -108,7 +115,7 @@ class HeroCardDialog(
         // Opening the card only READS the candidate list (HERO_CARD.md §6).
         scope.launch {
             controller.loadCandidates(); controller.loadAffected(); controller.loadImageCandidates(selectedLook)
-            render(); renderVoice(); renderMessages(); maybePoll()
+            renderVoice(); renderImages(); renderMessages(); maybePoll()
         }
     }
 
@@ -416,6 +423,11 @@ class HeroCardDialog(
         val usage = HeroModel.lookUsage(data().chapters, hero.id)
         // Портреты: базовый + каждый облик (Р10 — базовый с подписью «как базовый»).
         body.addView(portraitStrip(hero))
+        // The selected look was deleted → back to the base.
+        if (selectedLook != HeroModel.BASE_LOOK && hero.looks?.none { it.id == selectedLook } != false) {
+            selectedLook = HeroModel.BASE_LOOK
+            scope.launch { controller.loadImageCandidates(HeroModel.BASE_LOOK); renderImages() }
+        }
         val selected = if (selectedLook == HeroModel.BASE_LOOK) null else (hero.looks ?: emptyList()).firstOrNull { it.id == selectedLook }
         if (selected != null) {
             val places = usage[selected.id] ?: emptyList()
@@ -448,26 +460,42 @@ class HeroCardDialog(
         return sec
     }
 
-    /** Square face crop of a portrait: the top of the frame, never bare shoulders. */
-    private fun squareTopCrop(bitmap: Bitmap): Bitmap {
-        val side = minOf(bitmap.width, bitmap.height)
-        val x = (bitmap.width - side) / 2
-        return Bitmap.createBitmap(bitmap, x, 0, side, side)
+    private fun selectLook(lookId: String) {
+        selectedLook = lookId
+        render()
+        // A READ: the candidates of this look.
+        scope.launch { controller.loadImageCandidates(lookId); renderImages(); renderMessages() }
     }
 
-    /** A square portrait frame; [load] is a READ, failures leave the placeholder. */
-    private fun portraitView(key: String, size: Int, load: suspend () -> ByteArray): ImageView =
+    private fun faceThumb(bytes: ByteArray): Bitmap {
+        val bmp = MediaDecoder.decodeBitmap(bytes)
+        val (x, y, side) = HeroCardLogic.squareFaceCrop(bmp.width, bmp.height)
+        val crop = Bitmap.createBitmap(bmp, x, y, side, side)
+        val max = ctx.dp(96)
+        return if (side > max) Bitmap.createScaledBitmap(crop, max, max, true) else crop
+    }
+
+    /** A square portrait frame; [load] is a READ, failures leave the placeholder; [sha] null — nothing to load. */
+    private fun portraitView(sha: String?, size: Int, load: suspend () -> ByteArray): ImageView =
         ImageView(ctx).apply {
-            tag = key
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(ctx.attrColor(com.google.android.material.R.attr.colorSurfaceVariant, this))
             layoutParams = LinearLayout.LayoutParams(ctx.dp(size), ctx.dp(size))
+            if (sha == null) return@apply
+            thumbs.get(sha)?.let { setImageBitmap(it); return@apply }
             scope.launch {
-                val bytes = runCatching { load() }.getOrNull() ?: return@launch
-                val bmp = runCatching { squareTopCrop(MediaDecoder.decodeBitmap(bytes)) }.getOrNull() ?: return@launch
-                if (tag == key) setImageBitmap(bmp)
+                try {
+                    val bytes = load()
+                    val bmp = withContext(Dispatchers.Default) { faceThumb(bytes) }
+                    thumbs.put(sha, bmp)
+                    setImageBitmap(bmp)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { /* the placeholder stays */ }
             }
         }
+
+    /** The sha of a picture that can be shown: a missing / changed file has none. */
+    private fun shownSha(ref: com.example.animastor.repository.HeroImageRef?, state: String?): String? =
+        ref?.sha256?.takeIf { state != "missing" && state != "mismatch" }
 
     /** The portrait strip: base + every look, square crops, state and «как базовый» (Р10). */
     private fun portraitStrip(hero: Hero): View {
@@ -480,10 +508,10 @@ class HeroCardDialog(
         }
         items.forEach { (lookId, labelText, ref) ->
             val asBase = lookId != HeroModel.BASE_LOOK && HeroModel.lookUsesBaseAppearance(hero, lookId)
-            val state = if (asBase) baseRef?.state else ref?.state
+            val state = ref?.state
             val card = column(ctx).apply {
                 setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
-                setOnClickListener { selectedLook = lookId; render() }
+                setOnClickListener { selectLook(lookId) }
                 isClickable = true
                 layoutParams = LinearLayout.LayoutParams(ctx.dp(104), ViewGroup.LayoutParams.WRAP_CONTENT).also { it.setMargins(0, 0, ctx.dp(8), 0) }
             }
@@ -491,19 +519,19 @@ class HeroCardDialog(
                 cornerRadius = ctx.dp(8).toFloat()
                 setStroke(ctx.dp(1), ctx.attrColor(if (selectedLook == lookId) com.google.android.material.R.attr.colorPrimary else com.google.android.material.R.attr.colorOutline, card))
             }
-            val frame = portraitView("look:$lookId", 96) { controller.portraitBytes(lookId) }.apply {
-                if (ref == null || state == "missing" || state == "mismatch") {
-                    setImageDrawable(null)
-                    // No portrait: keep the frame empty; the state line below says why.
-                }
-            }
-            card.addView(frame)
+            card.addView(portraitView(shownSha(ref, state), 96) { controller.portraitBytes(lookId) })
             card.addView(label(ctx, labelText, 12f, bold = true))
             card.addView(hint(ctx, if (ref == null) ctx.heroStr("hero_img_state_none") else ctx.heroStr(HeroModel.imageStateKey(state))))
-            if (asBase && ref != null) card.addView(chip(ctx, ctx.heroStr("hero_img_as_base")))
+            if (asBase && ref != null && ref === baseRef) card.addView(chip(ctx, ctx.heroStr("hero_img_as_base")))
             strip.addView(card)
         }
-        return HorizontalScrollView(ctx).apply { addView(strip) }
+        // The card is rebuilt on every selection: keep the strip where the user scrolled it.
+        return HorizontalScrollView(ctx).apply {
+            addView(strip)
+            val x = stripScroll
+            post { scrollTo(x, 0) }
+            viewTreeObserver.addOnScrollChangedListener { if (isShown) stripScroll = scrollX }
+        }
     }
 
     /** Candidates of the selected look: verdicts, pin / override / delete, create / upload. */
@@ -511,8 +539,10 @@ class HeroCardDialog(
         imageBox.removeAllViews()
         val hero = controller.hero
         val lookId = selectedLook
-        val asBase = lookId != HeroModel.BASE_LOOK && HeroModel.lookUsesBaseAppearance(hero, lookId)
         val data = controller.imageCandidates?.takeIf { controller.imageLook == lookId }
+        // Р10 — by the hero, or by the server's own comparison (ref_look).
+        val asBase = lookId != HeroModel.BASE_LOOK &&
+            (HeroModel.lookUsesBaseAppearance(hero, lookId) || data?.ref_look == HeroModel.BASE_LOOK)
         val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(2)) }
         head.addView(label(ctx, ctx.heroStr("hero_img_candidates_title"), 14f, bold = true).apply { setPadding(0, 0, ctx.dp(8), 0) })
         data?.reference_state?.let { head.addView(chip(ctx, ctx.heroStr(HeroModel.imageStateKey(it)), on = it == "ok")) }
@@ -525,18 +555,27 @@ class HeroCardDialog(
         val ref = data.reference
         val state = data.reference_state
         val broken = state == "missing" || state == "mismatch"
-        val locked = ref != null && !broken
+        // reference_locked (409) is only for a portrait in state ok: an outdated one may be replaced at once.
+        val locked = ref != null && state == "ok"
         // Р10: a look with the base appearance uses the base portrait — the server refuses its own series (409).
         val readOnly = locked || asBase
+        // «Снять» / «Создать заново» act on the look's OWN portrait, never on the base one it borrows.
+        val ownRef = !asBase || HeroModel.portraitRef(hero, lookId) != null
+        val pinned = data.candidates?.firstOrNull { it.pinned == true }
+        if (pinned?.verification_override == true) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")))
         ref?.let {
             val rowRef = row(ctx)
-            rowRef.addView(portraitView("ref:$lookId", 72) { controller.portraitBytes(lookId) })
-            val meta = column(ctx)
+            rowRef.addView(portraitView(shownSha(it, state), 72) { controller.portraitBytes(lookId) })
+            val meta = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
+            pinned?.let { c ->
+                meta.addView(label(ctx, listOfNotNull(c.candidate_id, candidateText(c)).joinToString(" · "), 13f).apply { tag = "image-pinned-verdict" })
+                if (c.source == "uploaded") meta.addView(chip(ctx, ctx.heroStr("hero_img_uploaded")))
+            }
             meta.addView(hint(ctx, listOfNotNull(it.source, it.model, it.seed?.let { s -> "seed $s" }, it.file?.let(::refFileName)).joinToString(" · ")))
-            if (state == "outdated") meta.addView(banner(ctx, ctx.heroStr("hero_img_outdated_hint"), "warn"))
+            HeroModel.imageStateHintKey(state)?.let { key -> meta.addView(banner(ctx, ctx.heroStr(key), "warn")) }
             val actions = row(ctx)
-            actions.addView(textButton(ctx, ctx.heroStr("hero_img_unpin"), danger = true) { launchAction { controller.unpinPortrait(lookId) } })
-            if (broken) actions.addView(button(ctx, ctx.heroStr("hero_img_recreate")) { launchAction { controller.resetPortrait(lookId) } })
+            if (ownRef) actions.addView(textButton(ctx, ctx.heroStr("hero_img_unpin"), danger = true) { launchAction { controller.unpinPortrait(lookId) } })
+            if (ownRef && broken) actions.addView(button(ctx, ctx.heroStr("hero_img_recreate")) { launchAction { controller.resetPortrait(lookId) } })
             meta.addView(actions)
             rowRef.addView(meta)
             imageBox.addView(rowRef)
@@ -546,7 +585,7 @@ class HeroCardDialog(
 
         val others = (data.candidates ?: emptyList()).filter { it.pinned != true }
         others.forEach { c -> imageBox.addView(candidateImageRow(lookId, c, readOnly)) }
-        if (others.isEmpty() && data.pending != true) imageBox.addView(hint(ctx, ctx.heroStr("hero_img_no_candidates")))
+        if (ref == null && others.isEmpty() && data.pending != true) imageBox.addView(hint(ctx, ctx.heroStr("hero_img_no_candidates")))
         if (data.pending == true) { imageBox.addView(hint(ctx, ctx.heroStr("hero_img_pending"))); maybePollImages() }
 
         if (!readOnly) {
@@ -566,15 +605,18 @@ class HeroCardDialog(
         data.series?.let { imageBox.addView(hint(ctx, ctx.heroStr("hero_img_series", it.in_window ?: 0, it.per_day ?: 2))) }
     }
 
+    /** The verdict in words: «не прошёл: лицо слишком мелкое» (no machine codes). */
+    private fun candidateText(c: ImageCandidate): String {
+        val line = HeroModel.imageCandidateLine(c.status, c.verdict, c.problems, c.error, c.warnings)
+        val words = line.detail.mapNotNull { HeroModel.imageProblemKey(it) }.joinToString("; ") { ctx.heroStr(it) }
+        return ctx.heroStr(line.key) + if (words.isEmpty()) "" else ": $words"
+    }
+
     private fun candidateImageRow(lookId: String, c: ImageCandidate, locked: Boolean): View {
         val box = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)); tag = "image-candidate:${c.name}" }
-        box.addView(portraitView("cand:${c.name}", 64) { controller.candidateBytes(c.name) })
+        box.addView(portraitView(c.sha256?.takeIf { c.status == "ready" }, 64) { controller.candidateBytes(c.name) })
         val main = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
-        val line = HeroModel.imageCandidateLine(c.status, c.verdict, c.problems, c.error)
-        val problems = line.detail.mapNotNull { HeroModel.imageProblemKey(it) }
-        val stateText = ctx.heroStr(line.key) + if (problems.isEmpty()) "" else ": " + problems.joinToString("; ") { ctx.heroStr(it) }
-        main.addView(hint(ctx, stateText))
-        if (c.verdict == "review") main.addView(chip(ctx, ctx.heroStr("hero_img_cand_review")))
+        main.addView(hint(ctx, listOfNotNull(c.candidate_id, candidateText(c)).joinToString(" · ")))
         if (c.source == "uploaded") main.addView(chip(ctx, ctx.heroStr("hero_img_uploaded")))
         val actions = row(ctx)
         if (!locked && HeroModel.canPinImageCandidate(c.status, c.verdict, c.pinned)) {
@@ -741,7 +783,7 @@ class HeroCardDialog(
         val portrait = HeroModel.portraitIndex(hero)
         refs.forEachIndexed { i, r ->
             val line = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)) }
-            line.addView(portraitView("imageref:$i:${r.sha256}", 64) { controller.imageRefBytes(i) })
+            line.addView(portraitView(shownSha(r, r.state), 64) { controller.imageRefBytes(i) })
             val main = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
             val state = if (r.state == null || r.state == "ok") null else ctx.heroStr(HeroModel.imageStateKey(r.state))
             main.addView(hint(ctx, listOfNotNull(r.file?.let(::refFileName), if (i == portrait) ctx.heroStr("hero_img_portrait") else r.kind, state).joinToString(" · ")))
@@ -759,6 +801,7 @@ class HeroCardDialog(
 
     /** Run a card action: busy state, then the fresh data re-renders the card. */
     private fun launchAction(block: suspend () -> Boolean) {
+        if (controller.busy) return // a double tap must not send the command twice
         scope.launch {
             updateSave(); renderVoice()
             block()

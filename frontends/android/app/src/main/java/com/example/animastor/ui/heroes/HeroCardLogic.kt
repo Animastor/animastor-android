@@ -41,6 +41,16 @@ object HeroCardLogic {
     const val SOURCE_IMAGE_DESIGN = "hero_card.image_design"
 
     /**
+     * The square face crop of a portrait: (x, y, side). A generated portrait is 3:4 with the face
+     * filling the frame — a crop from the very top cuts the chin off, so the square sits slightly
+     * above the middle (web: `object-position: center 45%`).
+     */
+    fun squareFaceCrop(width: Int, height: Int): Triple<Int, Int, Int> {
+        val side = minOf(width, height)
+        return Triple((width - side) / 2, ((height - side) * 0.45f).toInt(), side)
+    }
+
+    /**
      * Not deployed (404/405/501) or no references possible for this book (409
      * book_without_build / book_not_v2, 503 orch_v2_disabled) — the block says
      * «unavailable», never a red error on a plain card open.
@@ -390,38 +400,50 @@ class HeroCardController(
 
     /** Opening a look READS its candidates; 404/409 book states turn the block «unavailable». */
     suspend fun loadImageCandidates(look: String) {
+        // Another look: the previous list must never be shown (or pinned) under it.
+        if (imageLook != look) imageCandidates = null
         imageLook = look
         try {
-            imageCandidates = repo.listImageCandidates(bookId, hero.id, look)
+            val res = repo.listImageCandidates(bookId, hero.id, look)
+            if (imageLook != look) return // a late answer of a look that is no longer selected
+            imageCandidates = res
             imagesUnavailable = false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (imageLook != look) return
             if (HeroCardLogic.isUnavailable(e)) { imagesUnavailable = true; imageCandidates = null } else error = HeroCardLogic.errorText(e)
         }
     }
 
+    /** After an action: re-read its look unless the user has already selected another one. */
+    private suspend fun reloadImages(look: String) {
+        if (imageLook == null || imageLook == look) loadImageCandidates(look)
+    }
+
     /** EXPLICIT command: one manual portrait series — the action is built inside the click. */
     suspend fun createPortraits(look: String, action: ClientAction): Boolean =
-        act { repo.createImageCandidates(bookId, hero.id, look, action) }.also { if (it) loadImageCandidates(look) }
+        act { repo.createImageCandidates(bookId, hero.id, look, action) }.also { if (it) reloadImages(look) }
 
     suspend fun uploadPortrait(look: String, fileName: String, mime: String, bytes: ByteArray): Boolean =
-        act { repo.uploadImageCandidate(bookId, hero.id, fileName, mime, bytes, look) }.also { if (it) loadImageCandidates(look) }
+        act { repo.uploadImageCandidate(bookId, hero.id, fileName, mime, bytes, look) }.also { if (it) reloadImages(look) }
 
     suspend fun pinPortrait(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
-        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "") }.also { if (it) loadImageCandidates(look) }
+        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "") }.also { if (it) reloadImages(look) }
 
     /** «Использовать всё равно» — only after the confirmation of the dialog. */
     suspend fun pinPortraitOverride(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
-        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "", override = true) }.also { if (it) loadImageCandidates(look) }
+        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "", override = true) }.also { if (it) reloadImages(look) }
 
     suspend fun unpinPortrait(look: String): Boolean =
-        act { repo.clearImageReference(bookId, hero.id, look) }.also { if (it) loadImageCandidates(look) }
+        act { repo.clearImageReference(bookId, hero.id, look) }.also { if (it) reloadImages(look) }
 
     /** «Создать заново» for a missing / mismatch portrait. */
     suspend fun resetPortrait(look: String): Boolean =
-        act { repo.resetImageReference(bookId, hero.id, look) }.also { if (it) loadImageCandidates(look) }
+        act { repo.resetImageReference(bookId, hero.id, look) }.also { if (it) reloadImages(look) }
 
     suspend fun deletePortrait(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
-        act { repo.deleteImageCandidate(bookId, hero.id, c.name) }.also { if (it) loadImageCandidates(look) }
+        act { repo.deleteImageCandidate(bookId, hero.id, c.name) }.also { if (it) reloadImages(look) }
 
     /** A portrait picture of a look / a candidate (READ). */
     suspend fun portraitBytes(look: String): ByteArray = repo.lookImage(bookId, hero.id, look)

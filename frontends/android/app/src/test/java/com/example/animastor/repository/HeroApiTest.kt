@@ -189,7 +189,7 @@ class HeroApiTest {
             assertEquals(JsonParser.parseString("""{"look":"beard","client_action":{"kind":"user_click","source":"hero_card.voice_design","action_id":"ua-1","trusted":true}}"""), json(it))
         }
 
-        answer(body = """{"candidate":{"name":"beard.u-7.png"}}""")
+        answer(body = """{"candidate":{"name":"beard.u7f3k9q2x.png"}}""")
         repo.uploadImageCandidate("b1", "yura", "me.png", "image/png", byteArrayOf(1), "beard")
         taken().let { assertEquals("/api/v1/book/b1/heroes/yura/image-refs/candidates/upload", it.path) }
 

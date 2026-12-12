@@ -129,6 +129,32 @@ class HeroCardControllerTest {
         assertEquals(0, changed)
     }
 
+    @Test fun `square face crop keeps the chin of a 3 to 4 portrait`() {
+        assertEquals(Triple(0, 115, 768), HeroCardLogic.squareFaceCrop(768, 1024)) // the real portrait 12.12: chin at y ≈ 880
+        assertEquals(Triple(128, 0, 768), HeroCardLogic.squareFaceCrop(1024, 768))
+        assertEquals(Triple(0, 0, 512), HeroCardLogic.squareFaceCrop(512, 512))
+    }
+
+    @Test fun `image candidates - another look drops the previous list, a failed read keeps polling state`() = runBlocking {
+        val c = controller(HeroFixtures.yuraWithPortraits)
+        answer(body = """{"candidates":[],"pending":true}""")
+        c.loadImageCandidates("beard")
+        assertEquals("beard", c.imageLook); assertEquals(true, c.imageCandidates!!.pending)
+        answer(code = 500, body = """{"error":"internal","message":"x"}""")
+        c.loadImageCandidates("beard")
+        assertEquals(true, c.imageCandidates!!.pending) // one failed read does not end the series on screen
+        answer(code = 500, body = """{"error":"internal","message":"x"}""")
+        c.loadImageCandidates("base")
+        assertEquals(null, c.imageCandidates) // never the list of «beard» under «base»
+    }
+
+    @Test fun `a review candidate says why - the reason is in warnings`() {
+        assertEquals(listOf("face_share_review"),
+            com.example.animastor.repository.HeroModel.imageCandidateLine("ready", "review", emptyList(), null, listOf("face_share_review")).detail)
+        assertEquals(emptyList<String>(),
+            com.example.animastor.repository.HeroModel.imageCandidateLine("ready", "review", emptyList(), null, listOf("uploaded_not_checked")).detail)
+    }
+
     @Test fun `stage 4 - 409 codes of portrait references become human texts, 401 keeps the sign-in text`() {
         fun err(code: String, body: String = "{}") = HeroApiError(409, "server text", code, code, JsonParser.parseString(body).asJsonObject)
         assertEquals(UiText.Key("hero_err_image_uses_base"), HeroCardLogic.errorText(err("image_reference_uses_base")))

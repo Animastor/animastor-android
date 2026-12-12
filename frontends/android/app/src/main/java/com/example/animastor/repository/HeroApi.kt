@@ -19,7 +19,6 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
-import retrofit2.http.Streaming
 
 // ======================================================
 // Hero API — the write side of the hero card
@@ -120,6 +119,9 @@ interface HeroApi {
         @Part kind: MultipartBody.Part,
     ): Response<ResponseBody>
 
+    // Files (portraits, voice) are NOT @Streaming: the repository reads the body on the caller's
+    // (main) thread, so Retrofit must buffer it on the OkHttp thread first.
+
     /** The list image_refs[] — make an entry THE base portrait / rename / lock it (stage 1 contract). */
     @PATCH("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/{index}")
     suspend fun patchImageRef(
@@ -136,7 +138,6 @@ interface HeroApi {
         @Path("index") index: Int,
     ): Response<ResponseBody>
 
-    @Streaming
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/{index}/file")
     suspend fun imageRefFile(
         @Path("bookId") bookId: String,
@@ -145,7 +146,6 @@ interface HeroApi {
     ): Response<ResponseBody>
 
     /** The portrait a look uses: its own or the base one (Р10). */
-    @Streaming
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/looks/{lookId}/image")
     suspend fun lookImage(
         @Path("bookId") bookId: String,
@@ -207,7 +207,6 @@ interface HeroApi {
         @Body body: RequestBody,
     ): Response<ResponseBody>
 
-    @Streaming
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/file/{name}")
     suspend fun imageCandidateFile(
         @Path("bookId") bookId: String,
@@ -215,7 +214,6 @@ interface HeroApi {
         @Path("name") name: String,
     ): Response<ResponseBody>
 
-    @Streaming
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/voice/file/{name}")
     suspend fun voiceFile(@Path("bookId") bookId: String, @Path("heroId") heroId: String, @Path("name") name: String): Response<ResponseBody>
 }
