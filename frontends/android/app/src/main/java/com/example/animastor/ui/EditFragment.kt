@@ -65,6 +65,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private var currentChIndex = 0
     private var currentScIndex = 0
     private val fieldValues = mutableMapOf<String, String>()
+    /** The server values the scene / unit / chapter fields started from — Save sends
+     *  only the difference ([SceneSave]). Replaced, not cleared: a save in flight
+     *  keeps the map it started with. */
+    private var fieldBase = mutableMapOf<String, String>()
     /** The tape element [fieldValues] belongs to — another one drops the unsaved edits. */
     private var fieldValuesKey: String? = null
     /** Backend-served frame-prompt limit (image.prompt / video.action) — fetched once. */
@@ -143,6 +147,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     /** Editor tab positions with the floating "+": 5 = heroes (add hero), 6 = locations.
      *  VBook 4: «Герои» replaced «Персонажи» / «Голоса» / «Поведение» (HERO_CARD.md). */
     private val ENTITY_TABS = setOf(5, 6)
+    private val CHAPTER_TAB = 1
+    private val SCENE_TAB = 2
+    private val AUDIO_TAB = 3
     private val HEROES_TAB = 5
     private val LOCATIONS_TAB = 6
 
@@ -392,6 +399,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             // Server data wins after an external change: drop the stale buffer
             // and the passport-override blocks derived from the old JSON.
             fieldValues.clear()
+            fieldBase = mutableMapOf()
             passportOverrideBlocks.clear()
             passportBlocksSceneKey = null
             if (chapters.isEmpty()) {
@@ -429,6 +437,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         currentChIndex = 0
         currentScIndex = 0
         fieldValues.clear()
+        fieldBase = mutableMapOf()
         passportOverrideBlocks.clear()
         passportBlocksSceneKey = null
         val b = binding ?: return
@@ -554,6 +563,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 currentChIndex = nc
                 currentScIndex = ns
                 fieldValues.clear()
+                fieldBase = mutableMapOf()
                 fieldValuesKey = elementKey
             }
 
@@ -1419,6 +1429,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 .indexOfFirst { it.scene_id == item.sceneId }.coerceAtLeast(0)
         }
         fieldValues.clear()
+        fieldBase = mutableMapOf()
         fieldValuesKey = item.key
         SharedPositionManager.navigateTo(
             chapterId = item.chapterId,
@@ -1603,14 +1614,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         // text is editable
         val textKey = "text"
         val textVal = u.text ?: ""
-        if (!fieldValues.containsKey(textKey)) fieldValues[textKey] = textVal
+        SceneSave.seedField(fieldValues, fieldBase, textKey, textVal)
         ll.addView(inputCard(ctx, fieldLabel(textKey), fieldValues[textKey] ?: textVal, textVal.length > 80, storeKey = textKey))
 
         // Audio section
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
         listOf("audio.speaker", "audio.text").forEach { key ->
             val v = readUnitField(u, key)
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (key == "audio.text" && (fieldValues[key]?.length ?: 0) > 80), storeKey = key))
         }
 
@@ -1618,7 +1629,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_image)))
         listOf("image.shot", "image.prompt", "image.negative").forEach { key ->
             val v = readUnitField(u, key)
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (key == "image.prompt" && (fieldValues[key]?.length ?: 0) > 80), storeKey = key,
                 maxLength = if (key == "image.prompt") imagePromptMaxChars else null))
         }
@@ -1627,7 +1638,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_video)))
         listOf("video.action").forEach { key ->
             val v = readUnitField(u, key)
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key, maxLength = imagePromptMaxChars))
         }
 
@@ -2452,7 +2463,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             })
             // VBook 5: the stored field is `title` (web parity); the form key stays `chapter_title`.
             val chTitleKey = "chapter_title"
-            if (!fieldValues.containsKey(chTitleKey)) fieldValues[chTitleKey] = ch.title ?: ""
+            SceneSave.seedField(fieldValues, fieldBase, chTitleKey, ch.title ?: "")
             ll.addView(inputCard(ctx, fieldLabel(chTitleKey), fieldValues[chTitleKey] ?: "", false, storeKey = chTitleKey))
             // The title page is rebuilt only by this explicit action (§3): renaming
             // the chapter never touches a manually edited title page.
@@ -2488,7 +2499,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         ll.addView(readOnlyCard(ctx, "scene_id", sc.scene_id ?: "—"))
         listOf("scene_title", "type", "style").forEach { key ->
             val v = readField(sc, key)
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
         }
 
@@ -2500,7 +2511,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         buildSceneLooks(ll, sc)
         val participantsKey = "participants"
         val participantsVal = readField(sc, participantsKey)
-        if (!fieldValues.containsKey(participantsKey)) fieldValues[participantsKey] = participantsVal
+        SceneSave.seedField(fieldValues, fieldBase, participantsKey, participantsVal)
         ll.addView(inputCard(ctx, fieldLabel(participantsKey), fieldValues[participantsKey] ?: participantsVal, false, storeKey = participantsKey))
         buildPassportOverrideSection(ll, sc)
 
@@ -2508,7 +2519,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_location)))
         listOf("location.id", "env.time", "env.lighting", "env.weather", "env.mood", "env.atmosphere", "env.country", "env.epoch").forEach { key ->
             val v = readField(sc, key)
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
         }
 
@@ -2702,7 +2713,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
         keys.forEach { key ->
             val v = sceneValues[key] ?: ""
-            if (!fieldValues.containsKey(key)) fieldValues[key] = v
+            SceneSave.seedField(fieldValues, fieldBase, key, v)
             ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
         }
         parent.addView(ll)
@@ -3039,48 +3050,31 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             }
 
             val pos = SharedPositionManager.current.value
-            val sceneUnits = sc.units
-            val hasUnit = sceneUnits != null && pos.unitIndex < sceneUnits.size
+            val saveTab = when (selectedTab) {
+                CHAPTER_TAB -> SceneSave.Tab.CHAPTER
+                SCENE_TAB -> SceneSave.Tab.SCENE
+                AUDIO_TAB -> SceneSave.Tab.AUDIO
+                else -> SceneSave.Tab.UNIT
+            }
+            // Only the changed fields of the active tab; unit_id — on the Unit tab
+            // only (it routes ALL fields to the unit). Nothing changed → no request.
+            val base = fieldBase
+            val sent = SceneSave.changedValues(saveTab, fieldValues, base)
+            val patchBody = SceneSave.buildBody(saveTab, fieldValues, base, sc.units?.getOrNull(pos.unitIndex)?.id)
 
             setSaveLoading(true)
 
             lifecycleScope.launch {
                 try {
-                    val patchBody = mutableMapOf<String, Any?>()
-                    val chapterTitleValue = fieldValues["chapter_title"]?.takeIf { it.isNotBlank() }
-
-                    // F8: send flat fields map — server merges via setDeep()
-                    // The server handles:
-                    //   - unit_id + fields → apply to unit
-                    //   - fields only → apply to scene (with env.* → location.environment.* mapping)
-                    //   - participants string → array
-                    //   - empty string → null
-                    // Exclude chapter_title from fields (sent separately below).
-                    // VBook 4: heroes are saved by the hero card; the scene's one-off
-                    // look patch goes in its own scene-level PATCH below. Nothing
-                    // hero-shaped and no passport.* ever reaches this body.
-                    val sendFields = fieldValues
-                        .filterKeys {
-                            it != "chapter_title" && !it.startsWith("char.") && !it.startsWith("voice.") &&
-                                !it.startsWith("behavior.") && !it.startsWith("passport.") && !it.startsWith("look_patch.")
-                        }
-                    patchBody["fields"] = sendFields
-
-                    if (hasUnit && sceneUnits != null) {
-                        patchBody["unit_id"] = sceneUnits[pos.unitIndex].id
+                    if (patchBody != null) {
+                        viewModel.repository.patchScene(bookId, chapterId, sceneId, patchBody)
+                        base.putAll(sent)
                     }
-
-                    if (chapterTitleValue != null) {
-                        // Contract §3: the chapter name is the `title` field.
-                        patchBody["title"] = chapterTitleValue
-                    }
-
-                    viewModel.repository.patchScene(bookId, chapterId, sceneId, patchBody)
 
                     // The one-off look patch is SCENE-level data (VBOOK_FORMAT_V4.md §4a.4):
-                    // the main PATCH above carries unit_id (which routes ALL fields to
-                    // the unit), so look_patch.<hero>.<field> goes out in a separate
-                    // PATCH WITHOUT unit_id. passport.* of a scene is gone (400 legacy_field).
+                    // look_patch.<hero>.<field> goes out in its own PATCH WITHOUT unit_id
+                    // (with unit_id the server routes ALL fields to the unit).
+                    // passport.* of a scene is gone (400 legacy_field).
                     val passportFields = buildLookPatchFields(sc)
                     if (passportFields.isNotEmpty()) {
                         viewModel.repository.patchScene(bookId, chapterId, sceneId, mapOf("fields" to passportFields))

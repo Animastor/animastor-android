@@ -3,6 +3,15 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.7.4 (35) — 2026-12-12 — редактор портил юнит при сохранении (ветка `fix/editor-save-fix`)
+
+- Нормативно — `animastor-docs` `architecture/ANDROID_WEB_PARITY.md` (решение 2026-12-12), web — та же ветка.
+- Было: PATCH нёс поля всех открытых вкладок вместе с `unit_id`, и сервер писал их в юнит. Правка вкладок «Сцена» и
+  «Аудио» терялась, в юнит попадали `scene_title`, `style`, `location`, `env`, `voice`, `full_text`.
+- `ui/SceneSave.kt` (новый): тело по активной вкладке, только изменённые поля; `unit_id` — только у «Модуля»; голос и
+  текст сцены — `audio.voice` / `audio.full_text`. Без изменений запрос не уходит.
+- Тесты (JVM): `SceneSaveTest` — те же случаи, что web `sceneSave.test.ts`.
+
 ## 0.7.3 (34) — 2026-12-12 — карточка героя: устаревший референс (ветка `feat/hero-reference-staleness`)
 
 Версия поднята — APK не собран и не выложен.
