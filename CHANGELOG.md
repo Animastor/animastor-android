@@ -3,6 +3,24 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.7.2 (33) — 2026-12-12 — история чата ИИ-ассистента (ветка `fix/assistant-chat-history`)
+
+Версия поднята, **готово к публикации** — APK не собран и не выложен.
+
+- Нормативно — `animastor-docs` `architecture/AI_ASSISTANT_HISTORY.md`, паритет —
+  `architecture/ANDROID_WEB_PARITY.md` (решение 2026-12-12), web `fix/assistant-chat-history`. Backend —
+  `@animastor/assistant` 0.7.0 и список сессий (`updated_at DESC`, без пустых, `preview`).
+- `network/PollRequests.kt`: `/ai/sessions` в `NO_STORE_GET_PATHS`.
+- `ui/AiAssistantFragment.kt`: при входе и по «+» сессия в БД не создаётся (её создаёт сервер с первым
+  сообщением, `session_id` приходит в meta/done); открывается первая строка серверного списка; ошибка загрузки
+  списка — сообщение об ошибке, а не пустой список; режим сессии применяется при открытии
+  (`AssistantMode.getById`).
+- `ui/AiSessionListHelpers.kt` (новый): результат загрузки (`Loaded` / `Failed`) и строка списка — время
+  изменения + `preview` (первое сообщение), `mode` только запасной текст.
+- `repository/ChatSessionModels.kt` — `ChatSessionApi.preview`.
+- Тесты (JVM): `AiSessionListHelpersTest` (ошибка сети ≠ пустой список), `PollRequestsTest` (+`/ai/sessions`).
+  `lintVitalRelease` и APK не собирались; на устройстве не проверено.
+
 ## 0.7.0 (31) — 2026-12-12 — редактор: страницы в карусели (ветка `feat/editor-pages-carousel`)
 
 Версия поднята, **готово к публикации** — APK не собран и не выложен.

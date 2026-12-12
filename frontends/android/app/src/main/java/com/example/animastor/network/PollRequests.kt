@@ -32,6 +32,10 @@ object PollRequests {
         Regex("""^/book/[^/?]+/generate(?:[/?]|$)"""),
         // The hero card re-reads the voice candidate list every 3 s while a command runs (VBook v4, HERO_CARD.md §6).
         Regex("""^/book/[^/?]+/heroes/[^/?]+/voice/candidates(?:[/?]|$)"""),
+        // AI assistant history (reports/2026-12-12/assistant-chat-history-fix.md):
+        // a cached empty session list made the screen open an empty chat and
+        // create a session. The list and the messages must never be cached.
+        Regex("""^/ai/sessions(?:[/?]|$)"""),
     )
 
     /** `true` when a GET of [path] (endpoint path, with or without the `/api/v1` prefix) must bypass any HTTP cache. */

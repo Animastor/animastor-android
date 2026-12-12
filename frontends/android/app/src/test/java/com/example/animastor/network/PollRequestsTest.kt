@@ -32,6 +32,11 @@ class PollRequestsTest {
         // VBook v4 hero card: the candidate list is re-read every 3 s while a command runs
         "/book/ba_1/heroes/yura/voice/candidates",
         "/api/v1/book/ba_1/heroes/yura/voice/candidates",
+        // AI assistant history (2026-12-12, assistant-chat-history-fix)
+        "/ai/sessions",
+        "/ai/sessions?book_id=ba_1",
+        "/api/v1/ai/sessions?book_id=ba_1",
+        "/ai/sessions/ai-session-1/messages",
         // generate API v2, book-scoped (2026-11-27) — same fixtures as web
         "/book/X/generate/progress",
         "/book/X/generate/stream",
@@ -53,6 +58,7 @@ class PollRequestsTest {
         // removed 2026-11-28 (ORCHESTRATION_V2 §11.3) — no longer polling paths
         "/book/ba_1/progress-panel",
         "/book/ba_1/generation-state",
+        "/ai/sessions-history",
     )
 
     @Test

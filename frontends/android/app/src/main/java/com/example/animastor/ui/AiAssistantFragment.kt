@@ -81,7 +81,6 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
     private var currentMode = AssistantMode.default()
     private var sessionLoadJob: Job? = null
     private var welcomeJob: Job? = null
-    private var pendingSessionId: String? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var voiceInputClickCount = 0
@@ -207,30 +206,11 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
         apiMessages.clear()
         currentMode = AssistantMode.default()
         currentSessionId = null
-        pendingSessionId = null
         buildModeChips()
         addWelcomeMessage()
-        val bookId = generateViewModel.bookId.takeIf { it.isNotBlank() }
-            ?: argBookId?.takeIf { it.isNotBlank() }
-        if (bookId != null) {
-            pendingSessionId = "__creating__"
-            lifecycleScope.launch {
-                runCatching {
-                    val session = generateViewModel.repository.createSession(
-                        bookId = bookId,
-                        title = getString(R.string.ai_new_chat),
-                        topicId = "book",
-                        mode = currentMode.id
-                    )
-                    currentSessionId = session.sessionId
-                    pendingSessionId = null
-                    sessions.add(0, session)
-                }.onFailure {
-                    Log.e(TAG, "Failed to create session", it)
-                    pendingSessionId = null
-                }
-            }
-        }
+        // No POST /ai/sessions here: the server creates the session with the
+        // first message and returns its id in the stream meta/done frame
+        // (web parity AiAssistantPage.startNewSession).
     }
 
     private fun observePosition() {
@@ -339,16 +319,32 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
             return
         }
         lifecycleScope.launch {
-            val loaded = runCatching { generateViewModel.repository.listSessions(bookId) }
-                .onFailure { Log.e(TAG, "Failed to load sessions", it) }
-                .getOrDefault(emptyList())
-            sessions.clear()
-            sessions.addAll(loaded)
-            val lastSession = sessions.firstOrNull()
-            if (lastSession != null) {
-                restoreSessionFromApi(lastSession)
-            } else {
-                startNewSession()
+            when (val load = AiSessionListHelpers.toLoad(
+                runCatching { generateViewModel.repository.listSessions(bookId) }
+            )) {
+                is SessionsLoad.Failed -> {
+                    // An error is NOT an empty list: show it and create nothing.
+                    Log.e(TAG, "Failed to load sessions", Throwable(load.message))
+                    messages.clear()
+                    apiMessages.clear()
+                    currentSessionId = null
+                    messages.add(ChatMessage(text = getString(R.string.ai_error, load.message), isUser = false))
+                    if (isAdded) {
+                        adapter.submitList(messages.toList())
+                        scrollToBottom()
+                    }
+                }
+                is SessionsLoad.Loaded -> {
+                    sessions.clear()
+                    sessions.addAll(load.sessions)
+                    val lastSession = sessions.firstOrNull()
+                    if (lastSession != null) {
+                        restoreSessionFromApi(lastSession)
+                    } else {
+                        // Nothing on the server — an empty screen, no DB write.
+                        startNewSession()
+                    }
+                }
             }
         }
     }
@@ -357,6 +353,9 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
         sessionLoadJob?.cancel()
         welcomeJob?.cancel()
         currentSessionId = session.sessionId
+        // Mode follows the last turn stored on the server (2026-12-12).
+        currentMode = AssistantMode.getById(session.mode)
+        buildModeChips()
         messages.clear()
         apiMessages.clear()
         adapter.submitList(messages.toList())
@@ -418,19 +417,21 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
             ?: argBookId?.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {
             try {
-                val loaded = runCatching {
+                val load = AiSessionListHelpers.toLoad(runCatching {
                     generateViewModel.repository.listSessions(bookId)
-                }.onFailure { e ->
-                    Log.e(TAG, "Failed to load session list", e)
-                    if (isAdded) {
-                        try {
-                            android.widget.Toast.makeText(requireContext(), getString(R.string.ai_error, e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_SHORT).show()
-                        } catch (_: Exception) {}
-                    }
-                }.getOrDefault(emptyList())
+                })
                 if (!isAdded) return@launch
+                if (load is SessionsLoad.Failed) {
+                    // A network error must not look like "no chats" — show it
+                    // and keep the page as is (nothing is created).
+                    Log.e(TAG, "Failed to load session list", Throwable(load.message))
+                    try {
+                        android.widget.Toast.makeText(requireContext(), getString(R.string.ai_error, load.message), android.widget.Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {}
+                    return@launch
+                }
                 sessions.clear()
-                sessions.addAll(loaded)
+                sessions.addAll((load as SessionsLoad.Loaded).sessions)
                 if (sessions.isEmpty()) {
                     if (isAdded) {
                         try {
@@ -454,7 +455,7 @@ class AiAssistantFragment : Fragment(R.layout.fragment_ai_assistant) {
                         "validation" -> getString(R.string.ai_mode_validation)
                         else -> s.mode
                     }
-                    "$active$dateStr · $modeLabel"
+                    active + AiSessionListHelpers.rowLabel(dateStr, s) { modeLabel }
                 }.toTypedArray()
                 if (!isAdded) return@launch
                 try {
