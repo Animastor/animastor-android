@@ -347,4 +347,70 @@ class HeroModelTest {
         assertEquals("?", HeroModel.secondsLabel(-1.0))
         assertEquals("?", HeroModel.secondsLabel(Double.NaN))
     }
+
+    // ── portrait references of looks (web parity) ──
+
+    @Test fun `image states map to badges and hints`() {
+        assertEquals("hero_img_state_ok", HeroModel.imageStateKey("ok"))
+        assertEquals("hero_img_state_missing", HeroModel.imageStateKey("missing"))
+        assertEquals("hero_img_state_mismatch", HeroModel.imageStateKey("mismatch"))
+        assertEquals("hero_img_state_outdated", HeroModel.imageStateKey("outdated"))
+        assertNull(HeroModel.imageStateHintKey("ok"))
+        assertEquals("hero_img_missing_hint", HeroModel.imageStateHintKey("missing"))
+        assertEquals("hero_img_mismatch_hint", HeroModel.imageStateHintKey("mismatch"))
+        assertEquals("hero_img_outdated_hint", HeroModel.imageStateHintKey("outdated"))
+    }
+
+    @Test fun `portrait ref of a look - base entry or look image_ref`() {
+        val h = HeroFixtures.yuraWithPortraits
+        assertTrue(HeroModel.portraitRef(h)!!.file!!.contains("portrait_01"))
+        assertEquals("ok", HeroModel.portraitRef(h, "beard")!!.state)
+        assertEquals("outdated", HeroModel.portraitRef(h, "scar")!!.state)
+        assertNull(HeroModel.portraitRef(h, "coat"))
+        assertNull(HeroModel.portraitRef(h, "unknown"))
+    }
+
+    @Test fun `Р10 - a look with the base appearance uses the base portrait`() {
+        val h = HeroFixtures.yuraWithPortraits
+        assertTrue(HeroModel.lookUsesBaseAppearance(h, "coat"))
+        assertFalse(HeroModel.lookUsesBaseAppearance(h, "beard"))
+        assertFalse(HeroModel.lookUsesBaseAppearance(h, "base"))
+        val gloves = h.copy(looks = listOf(HeroLook("gloves", "В перчатках", LookFields(clothes = "gloves"))))
+        assertTrue(HeroModel.lookUsesBaseAppearance(gloves, "gloves"))
+        val same = h.copy(looks = listOf(HeroLook("same", "x", LookFields(appearance = h.passport!!.appearance))))
+        assertTrue(HeroModel.lookUsesBaseAppearance(same, "same"))
+    }
+
+    @Test fun `candidate verdict line and pin override delete actions`() {
+        val (approved, retry, uploaded) = HeroFixtures.imageCandidates.candidates!!
+        assertEquals(HeroModel.ImageCandidateLine("hero_img_cand_approved", emptyList()), HeroModel.imageCandidateLine(approved.status, approved.verdict, approved.problems, approved.error))
+        assertEquals(HeroModel.ImageCandidateLine("hero_img_cand_rejected", listOf("face_too_small")), HeroModel.imageCandidateLine(retry.status, retry.verdict, retry.problems, retry.error))
+        assertEquals("hero_img_cand_pending", HeroModel.imageCandidateLine("pending", null, null, null).key)
+        assertEquals(HeroModel.ImageCandidateLine("hero_img_cand_failed", listOf("boom")), HeroModel.imageCandidateLine("failed", null, null, "boom"))
+        assertTrue(HeroModel.canPinImageCandidate(approved.status, approved.verdict, approved.pinned))
+        assertFalse(HeroModel.canPinImageCandidate(retry.status, retry.verdict, retry.pinned))
+        assertTrue(HeroModel.canOverrideImageCandidate(retry.status, retry.verdict, retry.pinned, retry.overridable))
+        assertFalse(HeroModel.canOverrideImageCandidate(retry.status, retry.verdict, retry.pinned, false))
+        assertTrue(HeroModel.canDeleteImageCandidate(uploaded.status, uploaded.pinned))
+        assertFalse(HeroModel.canDeleteImageCandidate(uploaded.status, true))
+        assertEquals("uploaded", uploaded.source)
+    }
+
+    @Test fun `every machine problem code gets human words`() {
+        for (code in listOf("blank", "no_check", "no_face", "multiple_faces", "face_too_small", "face_share_review", "uploaded_not_checked")) {
+            assertTrue(code, HeroModel.imageProblemKey(code)!!.startsWith("hero_img_"))
+        }
+        assertNull(HeroModel.imageProblemKey("unknown"))
+        assertEquals("hero_img_uploaded", HeroModel.imageProblemKey("uploaded_not_checked"))
+    }
+
+    @Test fun `episodic reasons and 409 codes match the backend and web`() {
+        assertEquals("hero_img_episodic_no_hero_file", HeroModel.episodicKey("no_hero_file"))
+        assertEquals("hero_img_episodic_no_passport", HeroModel.episodicKey("no_passport"))
+        assertEquals("hero_img_episodic_appearance_empty", HeroModel.episodicKey("appearance_empty"))
+        assertEquals(
+            listOf("image_reference_episodic", "image_reference_uses_base", "reference_locked", "image_reference_pending", "image_reference_series_exhausted", "candidate_not_verified"),
+            HeroFixtures.imageRefErrorCodes,
+        )
+    }
 }
