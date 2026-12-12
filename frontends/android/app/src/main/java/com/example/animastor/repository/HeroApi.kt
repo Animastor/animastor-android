@@ -120,6 +120,101 @@ interface HeroApi {
         @Part kind: MultipartBody.Part,
     ): Response<ResponseBody>
 
+    /** The list image_refs[] — make an entry THE base portrait / rename / lock it (stage 1 contract). */
+    @PATCH("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/{index}")
+    suspend fun patchImageRef(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("index") index: Int,
+        @Body body: RequestBody,
+    ): Response<ResponseBody>
+
+    @HTTP(method = "DELETE", path = "/api/v1/book/{bookId}/heroes/{heroId}/image-refs/{index}", hasBody = false)
+    suspend fun deleteImageRef(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("index") index: Int,
+    ): Response<ResponseBody>
+
+    @Streaming
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/{index}/file")
+    suspend fun imageRefFile(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("index") index: Int,
+    ): Response<ResponseBody>
+
+    /** The portrait a look uses: its own or the base one (Р10). */
+    @Streaming
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/looks/{lookId}/image")
+    suspend fun lookImage(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("lookId") lookId: String,
+    ): Response<ResponseBody>
+
+    // ── Portrait candidates of a look (IMAGE_REFERENCES.md §6.4) ──────
+
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/candidates")
+    suspend fun listImageCandidates(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Query("look") look: String,
+    ): Response<ResponseBody>
+
+    /** A manual series — a generation command, client_action is required. */
+    @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/candidates")
+    suspend fun createImageCandidates(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Body body: RequestBody,
+    ): Response<ResponseBody>
+
+    @Multipart
+    @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/candidates/upload")
+    suspend fun uploadImageCandidate(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Part file: MultipartBody.Part,
+        @Part look: MultipartBody.Part,
+    ): Response<ResponseBody>
+
+    @HTTP(method = "DELETE", path = "/api/v1/book/{bookId}/heroes/{heroId}/image-refs/candidates/{name}", hasBody = false)
+    suspend fun deleteImageCandidate(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("name") name: String,
+    ): Response<ResponseBody>
+
+    @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/reference")
+    suspend fun pinImageReference(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Body body: RequestBody,
+    ): Response<ResponseBody>
+
+    @HTTP(method = "DELETE", path = "/api/v1/book/{bookId}/heroes/{heroId}/image-refs/reference", hasBody = false)
+    suspend fun clearImageReference(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Query("look") look: String,
+    ): Response<ResponseBody>
+
+    @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/auto-reset")
+    suspend fun resetImageReference(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Body body: RequestBody,
+    ): Response<ResponseBody>
+
+    @Streaming
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/file/{name}")
+    suspend fun imageCandidateFile(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("name") name: String,
+    ): Response<ResponseBody>
+
     @Streaming
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/voice/file/{name}")
     suspend fun voiceFile(@Path("bookId") bookId: String, @Path("heroId") heroId: String, @Path("name") name: String): Response<ResponseBody>
@@ -222,6 +317,64 @@ data class VoiceAffectedScene(val chapter_id: String? = null, val scene_id: Stri
 
 /** An automatic candidate: series S, candidate N. */
 data class VoiceAutoKey(val series: Int? = null, val n: Int? = null)
+
+/** One candidate of GET …/image-refs/candidates?look= (IMAGE_REFERENCES.md §6.4). */
+data class ImageCandidate(
+    /** File name `<look>.<candidate>.<ext>` — the candidate's address. */
+    val name: String = "",
+    val candidate_id: String? = null,
+    val look: String? = null,
+    /** pending | ready | failed */
+    val status: String? = null,
+    val source: String? = null,
+    val file: String? = null,
+    val sha256: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val model: String? = null,
+    val seed: Long? = null,
+    /** approved | review | retry_needed */
+    val verdict: String? = null,
+    /** Machine codes: blank | no_check | no_face | multiple_faces | face_too_small. */
+    val problems: List<String>? = null,
+    val warnings: List<String>? = null,
+    val score: Double? = null,
+    /** The server accepts POST /reference {override: true} (retry_needed). */
+    val overridable: Boolean? = null,
+    val verification_override: Boolean? = null,
+    val appearance_sha256: String? = null,
+    val pinned: Boolean? = null,
+    val origin: String? = null,
+    val auto: ImageSeriesKey? = null,
+    val series: ImageSeriesKey? = null,
+    val error: String? = null,
+    val error_class: String? = null,
+)
+
+/** A manual candidate series: series S, candidate N. */
+data class ImageSeriesKey(val series: Int? = null, val n: Int? = null)
+
+/** The daily series limit of a look: started in the last 24 h / per day. */
+data class ImageSeriesState(val in_window: Int? = null, val per_day: Int? = null)
+
+/** GET …/image-refs/candidates?look= — candidates + the pinned portrait of the look. */
+data class ImageCandidatesResponse(
+    val candidates: List<ImageCandidate>? = null,
+    /** A series is running — the card re-reads the list every 3 s. */
+    val pending: Boolean? = null,
+    /** Р7 / Р9: no portrait for this hero, `reason` says why. */
+    val episodic: String? = null,
+    /** Р10: the look whose portrait this look uses ("base" = the base appearance). */
+    val ref_look: String? = null,
+    val reference: HeroImageRef? = null,
+    /** ok | missing | mismatch | outdated */
+    val reference_state: String? = null,
+    val reference_origin: String? = null,
+    val reference_auto_verdict: String? = null,
+    val reference_broken: Boolean? = null,
+    /** {in_window, per_day} of the manual series limit. */
+    val series: ImageSeriesState? = null,
+)
 
 /** 200 of a hero / look mutation — the scenes whose image / video became stale. */
 data class HeroMutationResult(
@@ -399,6 +552,65 @@ class HeroRepository(private val api: HeroApi) {
     suspend fun uploadImageRef(bookId: String, heroId: String, fileName: String, mime: String, bytes: ByteArray, kind: String): JsonObject {
         val filePart = MultipartBody.Part.createFormData("file", fileName, bytes.toRequestBody(mime.toMediaType()))
         return call { api.uploadImageRef(bookId, heroId, filePart, MultipartBody.Part.createFormData("kind", kind)) }
+    }
+
+    /** PATCH /image-refs/:index {fields:{kind?, note?, locked?}} — kind portrait makes the entry THE base portrait. */
+    suspend fun patchImageRef(bookId: String, heroId: String, index: Int, fields: Map<String, Any?>): JsonObject =
+        call { api.patchImageRef(bookId, heroId, index, body(mapOf("fields" to fields))) }
+
+    suspend fun deleteImageRef(bookId: String, heroId: String, index: Int): JsonObject =
+        call { api.deleteImageRef(bookId, heroId, index) }
+
+    /** The picture of an image_refs[] entry (a READ; the auth cookie goes with the shared client). */
+    suspend fun imageRefFile(bookId: String, heroId: String, index: Int): ByteArray {
+        val res = api.imageRefFile(bookId, heroId, index)
+        if (!res.isSuccessful) throw toError(res.code(), res.errorBody()?.string())
+        return res.body()?.bytes() ?: ByteArray(0)
+    }
+
+    /** The portrait a look uses: its own or the base one (Р10). */
+    suspend fun lookImage(bookId: String, heroId: String, lookId: String): ByteArray {
+        val res = api.lookImage(bookId, heroId, lookId)
+        if (!res.isSuccessful) throw toError(res.code(), res.errorBody()?.string())
+        return res.body()?.bytes() ?: ByteArray(0)
+    }
+
+    /** READ only — opening a card calls nothing else. */
+    suspend fun listImageCandidates(bookId: String, heroId: String, look: String): ImageCandidatesResponse =
+        plainGson.fromJson(call { api.listImageCandidates(bookId, heroId, look) }, ImageCandidatesResponse::class.java)
+
+    /** EXPLICIT command: one manual portrait series (m-<series>-1, then -2). */
+    suspend fun createImageCandidates(bookId: String, heroId: String, look: String, action: ClientAction): JsonObject =
+        call { api.createImageCandidates(bookId, heroId, body(linkedMapOf("look" to look, "client_action" to action))) }
+
+    /** An own portrait — stored without a face check (verdict review). */
+    suspend fun uploadImageCandidate(bookId: String, heroId: String, fileName: String, mime: String, bytes: ByteArray, look: String): JsonObject {
+        val filePart = MultipartBody.Part.createFormData("file", fileName, bytes.toRequestBody(mime.toMediaType()))
+        return call { api.uploadImageCandidate(bookId, heroId, filePart, MultipartBody.Part.createFormData("look", look)) }
+    }
+
+    suspend fun deleteImageCandidate(bookId: String, heroId: String, name: String): JsonObject =
+        call { api.deleteImageCandidate(bookId, heroId, name) }
+
+    /** Pin a candidate; retry_needed only with `override` («Использовать всё равно»). */
+    suspend fun pinImageReference(bookId: String, heroId: String, look: String, candidateId: String, override: Boolean = false): JsonObject {
+        val payload = linkedMapOf<String, Any?>("look" to look, "candidate_id" to candidateId)
+        if (override) payload["override"] = true
+        return call { api.pinImageReference(bookId, heroId, body(payload)) }
+    }
+
+    suspend fun clearImageReference(bookId: String, heroId: String, look: String): JsonObject =
+        call { api.clearImageReference(bookId, heroId, look) }
+
+    /** «Создать заново»: unpin a missing / mismatch portrait and reset the series count. */
+    suspend fun resetImageReference(bookId: String, heroId: String, look: String): JsonObject =
+        call { api.resetImageReference(bookId, heroId, body(mapOf("look" to look))) }
+
+    /** The picture of a candidate (READ). */
+    suspend fun imageCandidateFile(bookId: String, heroId: String, name: String): ByteArray {
+        val res = api.imageCandidateFile(bookId, heroId, name)
+        if (!res.isSuccessful) throw toError(res.code(), res.errorBody()?.string())
+        return res.body()?.bytes() ?: ByteArray(0)
     }
 
     /** The audio of a candidate / the pinned reference (auth cookie goes with the shared client). */

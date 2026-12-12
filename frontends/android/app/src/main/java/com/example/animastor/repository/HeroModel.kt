@@ -94,7 +94,16 @@ data class HeroImageRef(
     val source: String? = null,
     val locked: Boolean? = null,
     val note: String? = null,
-    /** Computed by the server, never stored. */
+    /** A generated portrait keeps the model / seed of the candidate it came from. */
+    val model: String? = null,
+    val seed: Long? = null,
+    /** "auto" — pinned by a portrait command, not by a person (IMAGE_REFERENCES.md §6.4). */
+    val origin: String? = null,
+    /** Verdict of the auto-pinned candidate: approved | review. */
+    val auto_verdict: String? = null,
+    /** The appearance the portrait was made from; a later change makes it outdated. */
+    val appearance_sha256: String? = null,
+    /** Computed by the server, never stored: ok | missing | mismatch | outdated. */
     val state: String? = null,
 )
 
@@ -885,4 +894,89 @@ object HeroModel {
     }
 
     fun isEmptyAssignment(a: LookAssignment): Boolean = a.chapters.isEmpty() && a.scenes.isEmpty()
+
+    // ── Portrait references of looks (IMAGE_REFERENCES.md §6.4, stage 4) ──
+
+    fun imageStateKey(state: String?): String = when (state) {
+        "missing" -> "hero_img_state_missing"
+        "mismatch" -> "hero_img_state_mismatch"
+        "outdated" -> "hero_img_state_outdated"
+        else -> "hero_img_state_ok"
+    }
+
+    /** The line under a broken / stale portrait ("what to do"), or null for ok. */
+    fun imageStateHintKey(state: String?): String? = when (state) {
+        "missing" -> "hero_img_missing_hint"
+        "mismatch" -> "hero_img_mismatch_hint"
+        "outdated" -> "hero_img_outdated_hint"
+        else -> null
+    }
+
+    /** The pinned portrait of a look: the base portrait entry, or look.image_ref. */
+    fun portraitRef(hero: Hero, lookId: String = BASE_LOOK): HeroImageRef? {
+        if (lookId == BASE_LOOK) {
+            val i = portraitIndex(hero)
+            return if (i >= 0) hero.image_refs?.getOrNull(i) else null
+        }
+        return hero.looks?.firstOrNull { it.id == lookId }?.image_ref
+    }
+
+    /**
+     * Р10: the look keeps the base appearance (only clothes / tokens differ), so
+     * it uses the base portrait and its own portrait is never created.
+     */
+    fun lookUsesBaseAppearance(hero: Hero, lookId: String): Boolean {
+        if (lookId == BASE_LOOK) return false
+        val look = hero.looks?.firstOrNull { it.id == lookId } ?: return false
+        val own = (look.fields?.appearance ?: "").trim()
+        if (own.isEmpty()) return true
+        return own == (hero.passport?.appearance ?: "").trim()
+    }
+
+    /** The verdict line of a portrait candidate + the machine codes to turn into words. */
+    data class ImageCandidateLine(val key: String, val detail: List<String>)
+
+    fun imageCandidateLine(status: String?, verdict: String?, problems: List<String>?, error: String?): ImageCandidateLine = when {
+        status == "pending" -> ImageCandidateLine("hero_img_cand_pending", emptyList())
+        status == "failed" -> ImageCandidateLine("hero_img_cand_failed", listOfNotNull(error))
+        verdict == "approved" -> ImageCandidateLine("hero_img_cand_approved", emptyList())
+        verdict == "review" -> ImageCandidateLine("hero_img_cand_review", problems ?: emptyList())
+        else -> ImageCandidateLine("hero_img_cand_rejected", problems ?: emptyList())
+    }
+
+    /** Human words for a check problem (the card never shows a machine code). */
+    fun imageProblemKey(code: String): String? = when (code) {
+        "blank" -> "hero_img_problem_blank"
+        "no_check" -> "hero_img_problem_no_check"
+        "no_face" -> "hero_img_problem_no_face"
+        "multiple_faces" -> "hero_img_problem_multiple_faces"
+        "face_too_small" -> "hero_img_problem_face_too_small"
+        "face_share_review" -> "hero_img_problem_face_share_review"
+        "uploaded_not_checked" -> "hero_img_uploaded"
+        else -> null
+    }
+
+    /** Pin a checked candidate: ready, not pinned, verdict approved or review (not retry_needed). */
+    fun canPinImageCandidate(status: String?, verdict: String?, pinned: Boolean?): Boolean =
+        pinned != true && status == "ready" && verdict != "retry_needed"
+
+    /** «Использовать всё равно» — a ready retry_needed candidate the server marks overridable. */
+    fun canOverrideImageCandidate(status: String?, verdict: String?, pinned: Boolean?, overridable: Boolean?): Boolean =
+        pinned != true && status == "ready" && verdict == "retry_needed" && overridable == true
+
+    /** A candidate may be deleted unless it is pinned or still being made. */
+    fun canDeleteImageCandidate(status: String?, pinned: Boolean?): Boolean = pinned != true && status != "pending"
+
+    /** Why a hero / look gets no portrait (Р7, Р9). */
+    fun episodicKey(reason: String?): String = when (reason) {
+        "no_hero_file" -> "hero_img_episodic_no_hero_file"
+        "no_passport" -> "hero_img_episodic_no_passport"
+        else -> "hero_img_episodic_appearance_empty"
+    }
+
+    /** Live 409 codes of the manual series / pin — the same list as web IMAGE_REF_ERROR_CODES. */
+    val IMAGE_REF_ERROR_CODES = listOf(
+        "image_reference_episodic", "image_reference_uses_base", "reference_locked",
+        "image_reference_pending", "image_reference_series_exhausted", "candidate_not_verified",
+    )
 }

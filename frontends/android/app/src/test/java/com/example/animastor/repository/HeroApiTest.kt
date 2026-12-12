@@ -155,4 +155,61 @@ class HeroApiTest {
             assertTrue(gone, !src.contains("\"/api/v1/book/{bookId}$gone"))
         }
     }
+
+    // ── Stage 4: portrait references of looks (IMAGE_REFERENCES.md §6.4) ──
+
+    @Test fun `stage 4 - image refs patch delete previews and look image`() = runBlocking {
+        answer(body = """{"saved":true,"image_refs":[]}""")
+        repo.patchImageRef("b1", "yura", 1, mapOf("kind" to "portrait"))
+        taken().let {
+            assertEquals("PATCH", it.method); assertEquals("/api/v1/book/b1/heroes/yura/image-refs/1", it.path)
+            assertEquals(JsonParser.parseString("""{"fields":{"kind":"portrait"}}"""), json(it))
+        }
+        answer(body = """{"deleted":true,"image_refs":[]}""")
+        repo.deleteImageRef("b1", "yura", 1)
+        taken().let { assertEquals("DELETE", it.method); assertEquals("/api/v1/book/b1/heroes/yura/image-refs/1", it.path) }
+        answer(body = "png")
+        assertEquals("png", String(repo.imageRefFile("b1", "yura", 0)))
+        assertEquals("/api/v1/book/b1/heroes/yura/image-refs/0/file", taken().path)
+        answer(body = "png")
+        String(repo.lookImage("b1", "yura", "beard"))
+        taken().let { assertEquals("GET", it.method); assertEquals("/api/v1/book/b1/heroes/yura/looks/beard/image", it.path) }
+    }
+
+    @Test fun `stage 4 - candidates read, series with client_action, upload, pin override, unpin, reset`() = runBlocking {
+        answer(body = HeroFixtures.imageCandidatesJson)
+        val res = repo.listImageCandidates("b1", "yura", "beard")
+        assertEquals(3, res.candidates!!.size); assertEquals("ok", res.reference_state); assertEquals(1, res.series!!.in_window)
+        taken().let { assertEquals("/api/v1/book/b1/heroes/yura/image-refs/candidates?look=beard", it.path) }
+
+        answer(body = """{"command_id":"c1","look":"beard"}""")
+        repo.createImageCandidates("b1", "yura", "beard", click)
+        taken().let {
+            assertEquals("POST", it.method); assertEquals("/api/v1/book/b1/heroes/yura/image-refs/candidates", it.path)
+            assertEquals(JsonParser.parseString("""{"look":"beard","client_action":{"kind":"user_click","source":"hero_card.voice_design","action_id":"ua-1","trusted":true}}"""), json(it))
+        }
+
+        answer(body = """{"candidate":{"name":"beard.u-7.png"}}""")
+        repo.uploadImageCandidate("b1", "yura", "me.png", "image/png", byteArrayOf(1), "beard")
+        taken().let { assertEquals("/api/v1/book/b1/heroes/yura/image-refs/candidates/upload", it.path) }
+
+        answer(body = """{"saved":true}""")
+        repo.pinImageReference("b1", "yura", "beard", "m-1-2", override = true)
+        taken().let {
+            assertEquals("/api/v1/book/b1/heroes/yura/image-refs/reference", it.path)
+            assertEquals(JsonParser.parseString("""{"look":"beard","candidate_id":"m-1-2","override":true}"""), json(it))
+        }
+        answer(body = """{"saved":true}""")
+        repo.clearImageReference("b1", "yura", "beard")
+        taken().let { assertEquals("DELETE", it.method); assertEquals("/api/v1/book/b1/heroes/yura/image-refs/reference?look=beard", it.path) }
+        answer(body = """{"saved":true,"unpinned":true}""")
+        repo.resetImageReference("b1", "yura", "beard")
+        taken().let { assertEquals("/api/v1/book/b1/heroes/yura/image-refs/auto-reset", it.path); assertEquals(JsonParser.parseString("""{"look":"beard"}"""), json(it)) }
+        answer(body = """{"deleted":true}""")
+        repo.deleteImageCandidate("b1", "yura", "beard.m-1-2.png")
+        taken().let { assertEquals("DELETE", it.method); assertEquals("/api/v1/book/b1/heroes/yura/image-refs/candidates/beard.m-1-2.png", it.path) }
+        answer(body = "png")
+        String(repo.imageCandidateFile("b1", "yura", "beard.m-1-2.png"))
+        assertEquals("/api/v1/book/b1/heroes/yura/image-refs/file/beard.m-1-2.png", taken().path)
+    }
 }

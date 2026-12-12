@@ -35,9 +35,10 @@ object HeroCardLogic {
     /** The candidate list is re-read this often while a command runs (HERO_CARD.md §6). */
     const val CANDIDATES_POLL_MS = 3000L
 
-    /** Sources of client_action of the card's two commands (web: hero_card.voice_*). */
+    /** Sources of client_action of the card's commands (web: hero_card.voice_* / image_*). */
     const val SOURCE_DESIGN = "hero_card.voice_design"
     const val SOURCE_UPLOAD = "hero_card.voice_upload"
+    const val SOURCE_IMAGE_DESIGN = "hero_card.image_design"
 
     /**
      * Not deployed (404/405/501) or no references possible for this book (409
@@ -54,10 +55,28 @@ object HeroCardLogic {
     /** VBook 4 errors are {error: <code>, message}: the message is shown, the code picks a clearer text. */
     fun errorText(e: Throwable): UiText {
         if (e is HeroApiError) {
-            if (e.status == 409 && e.error == "rev_conflict") return UiText.Key("hero_rev_conflict")
-            if (e.status == 400 && e.error == "invalid_character" && (e.message ?: "").contains("look", ignoreCase = true)) {
+            val code = e.error ?: e.code
+            if (e.status == 409 && code == "rev_conflict") return UiText.Key("hero_rev_conflict")
+            if (e.status == 400 && code == "invalid_character" && (e.message ?: "").contains("look", ignoreCase = true)) {
                 return UiText.Key("hero_err_passport_has_looks")
             }
+            // Portrait references (IMAGE_REFERENCES.md §6.4): machine 409 codes become human lines.
+            if (e.status == 409) when (code) {
+                "image_reference_episodic" -> {
+                    val reason = e.body?.get("reason")?.takeIf { it.isJsonPrimitive }?.asString
+                    return UiText.Key(HeroModel.episodicKey(reason))
+                }
+                "image_reference_uses_base" -> return UiText.Key("hero_err_image_uses_base")
+                "reference_locked" -> return UiText.Key("hero_err_image_locked")
+                "image_reference_pending" -> return UiText.Key("hero_err_image_pending")
+                "image_reference_series_exhausted" -> {
+                    val perDay = e.body?.get("series_per_day")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt ?: 2
+                    return UiText.Key("hero_err_image_series_exhausted", listOf(perDay))
+                }
+                "candidate_not_verified" -> return UiText.Key("hero_err_image_not_verified")
+            }
+            // The app-wide LoginRequiredInterceptor already opens the sign-in window on 401.
+            if (e.status == 401 && code == "login_required") return UiText.Key("auth_login_required_write")
             return UiText.Raw(e.message?.takeIf { it.isNotEmpty() } ?: e.status.toString())
         }
         return UiText.Raw(e.message?.takeIf { it.isNotEmpty() } ?: "unknown")
@@ -362,6 +381,59 @@ class HeroCardController(
     /** Image reference upload — 404 until backend step 7: the block turns «unavailable», not an error. */
     var imagesUnavailable = false
         private set
+
+    /** The candidates of the selected look (a READ); null until loaded / unavailable. */
+    var imageCandidates: com.example.animastor.repository.ImageCandidatesResponse? = null
+        private set
+    var imageLook: String? = null
+        private set
+
+    /** Opening a look READS its candidates; 404/409 book states turn the block «unavailable». */
+    suspend fun loadImageCandidates(look: String) {
+        imageLook = look
+        try {
+            imageCandidates = repo.listImageCandidates(bookId, hero.id, look)
+            imagesUnavailable = false
+        } catch (e: Exception) {
+            if (HeroCardLogic.isUnavailable(e)) { imagesUnavailable = true; imageCandidates = null } else error = HeroCardLogic.errorText(e)
+        }
+    }
+
+    /** EXPLICIT command: one manual portrait series — the action is built inside the click. */
+    suspend fun createPortraits(look: String, action: ClientAction): Boolean =
+        act { repo.createImageCandidates(bookId, hero.id, look, action) }.also { if (it) loadImageCandidates(look) }
+
+    suspend fun uploadPortrait(look: String, fileName: String, mime: String, bytes: ByteArray): Boolean =
+        act { repo.uploadImageCandidate(bookId, hero.id, fileName, mime, bytes, look) }.also { if (it) loadImageCandidates(look) }
+
+    suspend fun pinPortrait(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
+        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "") }.also { if (it) loadImageCandidates(look) }
+
+    /** «Использовать всё равно» — only after the confirmation of the dialog. */
+    suspend fun pinPortraitOverride(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
+        act { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "", override = true) }.also { if (it) loadImageCandidates(look) }
+
+    suspend fun unpinPortrait(look: String): Boolean =
+        act { repo.clearImageReference(bookId, hero.id, look) }.also { if (it) loadImageCandidates(look) }
+
+    /** «Создать заново» for a missing / mismatch portrait. */
+    suspend fun resetPortrait(look: String): Boolean =
+        act { repo.resetImageReference(bookId, hero.id, look) }.also { if (it) loadImageCandidates(look) }
+
+    suspend fun deletePortrait(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
+        act { repo.deleteImageCandidate(bookId, hero.id, c.name) }.also { if (it) loadImageCandidates(look) }
+
+    /** A portrait picture of a look / a candidate (READ). */
+    suspend fun portraitBytes(look: String): ByteArray = repo.lookImage(bookId, hero.id, look)
+
+    suspend fun imageRefBytes(index: Int): ByteArray = repo.imageRefFile(bookId, hero.id, index)
+
+    /** «Сделать портретом» — kind portrait moves the entry to the front. */
+    suspend fun makeImagePortrait(index: Int): Boolean = act { repo.patchImageRef(bookId, hero.id, index, mapOf("kind" to "portrait")) }
+
+    suspend fun deleteImageRef(index: Int): Boolean = act { repo.deleteImageRef(bookId, hero.id, index) }
+
+    suspend fun candidateBytes(name: String): ByteArray = repo.imageCandidateFile(bookId, hero.id, name)
 
     suspend fun uploadImage(fileName: String, mime: String, bytes: ByteArray): Boolean {
         var missing = false
