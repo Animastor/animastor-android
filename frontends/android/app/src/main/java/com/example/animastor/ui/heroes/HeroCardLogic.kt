@@ -106,7 +106,7 @@ object HeroCardLogic {
         val outdated: Boolean,
         /** Candidates other than the pinned one. */
         val others: List<VoiceCandidate>,
-        /** «Create candidates» / «Upload your own» exist only without a pinned reference (409 reference_locked). */
+        /** «Create candidates» / «Upload your own»: hidden by a pinned reference (409 reference_locked), not by a stale one. */
         val showCommands: Boolean,
         val designEnabled: Boolean,
         val uploadEnabled: Boolean,
@@ -123,7 +123,13 @@ object HeroCardLogic {
         val listen: Boolean = false,
         /** broken pinned reference — «Создать заново» (В6). */
         val broken: Boolean = false,
-    )
+        /** A pinned reference in use: the candidates cannot be pinned over it. A stale one locks nothing. */
+        val locked: Boolean = pinned,
+        /** An uploaded sample, the voice text changed since — only a warning. */
+        val passportChanged: Boolean = false,
+    ) {
+        val designKey: String get() = if (outdated) "hero_stale_regenerate" else "hero_ref_design"
+    }
 
     fun voiceBlock(
         hero: Hero,
@@ -136,21 +142,27 @@ object HeroCardLogic {
         listOrigin: String? = null,
         listVerdict: String? = null,
         listBroken: Boolean = false,
+        listPassportChanged: Boolean = false,
     ): VoiceBlock {
         val status = HeroModel.referenceStatus(hero.voice)
         val pinned = status == HeroModel.ReferenceStatus.PINNED
         val hasTimbre = (hero.voice?.timbre ?: "").isNotBlank()
         val others = (candidates ?: emptyList()).filter { it.pinned != true }
+        val outdated = hero.voice?.reference_outdated == true || (pinned && listOutdated)
+        val locked = pinned && !outdated
         return VoiceBlock(
             status = status,
             pinned = pinned,
-            outdated = hero.voice?.reference_outdated == true || (pinned && listOutdated),
+            outdated = outdated,
+            locked = locked,
+            passportChanged = hero.voice?.reference != null &&
+                (listPassportChanged || HeroModel.passportChangedNote(hero.voice.reference_freshness, hero.voice.reference_warning)),
             others = others,
-            showCommands = !pinned,
-            designEnabled = !pinned && !busy && !pending && hasTimbre && !timbreDirty,
-            uploadEnabled = !pinned && !busy && !pending,
+            showCommands = !locked,
+            designEnabled = !locked && !busy && !pending && hasTimbre && !timbreDirty,
+            uploadEnabled = !locked && !busy && !pending,
             hint = when {
-                pinned -> "hero_ref_pinned_hint"
+                locked -> "hero_ref_pinned_hint"
                 !hasTimbre -> "hero_ref_need_timbre"
                 timbreDirty -> "hero_ref_save_first"
                 else -> null
@@ -274,6 +286,9 @@ class HeroCardController(
         private set
     var listOutdated = false
         private set
+    /** An uploaded sample whose voice text changed since (reference_passport_changed). */
+    var listPassportChanged = false
+        private set
     var listOverride = false
         private set
     var listOrigin: String? = null
@@ -311,6 +326,7 @@ class HeroCardController(
             candidates = res.candidates ?: emptyList()
             pending = res.pending == true
             listOutdated = res.reference_outdated == true
+            listPassportChanged = HeroModel.passportChangedNote(res.reference_freshness, res.reference_warning)
             listOverride = res.reference_verification_override == true
             listOrigin = res.reference_origin
             listVerdict = res.reference_verdict

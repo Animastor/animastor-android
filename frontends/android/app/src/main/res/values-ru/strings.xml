@@ -977,8 +977,10 @@
     <string name="hero_ref_need_timbre">Заполните тембр — по нему создаётся голос.</string>
     <string name="hero_ref_save_first">Сначала сохраните карточку.</string>
     <string name="hero_ref_unavailable">Референсы голоса на этом сервере пока недоступны.</string>
-    <string name="hero_ref_outdated">тембр изменён</string>
-    <string name="hero_ref_outdated_hint">Тембр изменён после создания референса. Голос в книге не меняется сам: открепите референс и создайте кандидатов заново, если нужен новый голос.</string>
+    <string name="hero_ref_outdated">Голос изменился — референс устарел</string>
+    <string name="hero_ref_outdated_hint">Референс создан по прежнему описанию голоса, новая озвучка его не берёт. Перегенерируйте и закрепите новый; без этого голос будет создан автоматически при следующей озвучке. Старый файл не удаляется.</string>
+    <string name="hero_ref_passport_changed">Описание голоса изменилось после загрузки вашего образца. Референс по-прежнему используется — проверьте, подходит ли он.</string>
+    <string name="hero_stale_regenerate">Перегенерировать</string>
     <string name="hero_ref_pinned_hint">Референс закреплён. Чтобы создать или загрузить другой, сначала открепите его.</string>
     <string name="hero_ref_upload_text">Текст в загружаемой записи (необязательно — иначе распознаётся)</string>
     <string name="hero_ref_delete_candidate">Удалить</string>
@@ -1054,10 +1056,11 @@
     <string name="hero_img_state_ok">готов</string>
     <string name="hero_img_state_missing">файл не найден</string>
     <string name="hero_img_state_mismatch">файл изменён</string>
-    <string name="hero_img_state_outdated">внешность изменена</string>
+    <string name="hero_img_state_outdated">Внешность изменилась — референс устарел</string>
     <string name="hero_img_missing_hint">Файл портрета не найден. Создайте портрет заново.</string>
     <string name="hero_img_mismatch_hint">Файл портрета не совпадает с сохранённым хэшем. Создайте портрет заново.</string>
-    <string name="hero_img_outdated_hint">Внешность изменена — создайте портрет заново.</string>
+    <string name="hero_img_outdated_hint">Портрет создан по прежней внешности, генерация его не берёт. Перегенерируйте и закрепите новый. Старый файл не удаляется.</string>
+    <string name="hero_img_passport_changed">Внешность изменилась после загрузки вашего изображения. Портрет по-прежнему используется — проверьте, подходит ли он.</string>
     <string name="hero_img_ref">Портрет облика</string>
     <string name="hero_img_as_base">как базовый</string>
     <string name="hero_img_candidates_title">Кандидаты портрета</string>

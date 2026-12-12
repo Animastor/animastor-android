@@ -1017,8 +1017,10 @@
     <string name="hero_ref_need_timbre">Fill in the timbre — the voice is created from it.</string>
     <string name="hero_ref_save_first">Save the card first.</string>
     <string name="hero_ref_unavailable">Voice references are not available on this server yet.</string>
-    <string name="hero_ref_outdated">timbre changed</string>
-    <string name="hero_ref_outdated_hint">The timbre changed after the reference was made. The voice of the book does not change by itself: unpin the reference and create candidates again if you need a new voice.</string>
+    <string name="hero_ref_outdated">The voice changed — the reference is outdated</string>
+    <string name="hero_ref_outdated_hint">The reference was made from the previous voice description; new narration does not use it. Regenerate it and pin the new one, or the voice will be created automatically with the next narration. The old file is kept.</string>
+    <string name="hero_ref_passport_changed">The voice description changed after you uploaded your sample. The reference is still used — check that it still fits.</string>
+    <string name="hero_stale_regenerate">Regenerate</string>
     <string name="hero_ref_pinned_hint">The reference is pinned. Unpin it first to create or upload another one.</string>
     <string name="hero_ref_upload_text">Text spoken in the uploaded recording (optional — otherwise it is transcribed)</string>
     <string name="hero_ref_delete_candidate">Delete</string>
@@ -1094,10 +1096,11 @@
     <string name="hero_img_state_ok">ready</string>
     <string name="hero_img_state_missing">file missing</string>
     <string name="hero_img_state_mismatch">file changed</string>
-    <string name="hero_img_state_outdated">appearance changed</string>
+    <string name="hero_img_state_outdated">The appearance changed — the reference is outdated</string>
     <string name="hero_img_missing_hint">The portrait file is missing. Create the portrait again.</string>
     <string name="hero_img_mismatch_hint">The portrait file does not match the stored hash. Create the portrait again.</string>
-    <string name="hero_img_outdated_hint">The appearance changed — create the portrait again.</string>
+    <string name="hero_img_outdated_hint">The portrait was made from the previous appearance; generation does not use it. Regenerate it and pin the new one. The old file is kept.</string>
+    <string name="hero_img_passport_changed">The appearance changed after you uploaded your picture. The portrait is still used — check that it still fits.</string>
     <string name="hero_img_ref">Look portrait</string>
     <string name="hero_img_as_base">uses the base one</string>
     <string name="hero_img_candidates_title">Portrait candidates</string>

@@ -53,6 +53,10 @@ data class HeroVoice(
     val reference_state: String? = null,
     /** Computed by the server: the pinned DESIGNED reference was made from another timbre (owner 18.11). */
     val reference_outdated: Boolean? = null,
+    /** Computed (IMAGE_REFERENCES.md §7.1): fresh | stale | user_uploaded. */
+    val reference_freshness: String? = null,
+    /** reference_passport_changed — the text differs from the one the reference was made from. */
+    val reference_warning: String? = null,
 )
 
 data class HeroReaction(
@@ -105,6 +109,9 @@ data class HeroImageRef(
     val appearance_sha256: String? = null,
     /** Computed by the server, never stored: ok | missing | mismatch | outdated. */
     val state: String? = null,
+    /** Computed: fresh | stale | user_uploaded (§7.1) and reference_passport_changed. */
+    val freshness: String? = null,
+    val warning: String? = null,
 )
 
 /** Fields a look replaces — each one REPLACES the base passport field as a whole. */
@@ -896,6 +903,10 @@ object HeroModel {
     fun isEmptyAssignment(a: LookAssignment): Boolean = a.chapters.isEmpty() && a.scenes.isEmpty()
 
     // ── Portrait references of looks (IMAGE_REFERENCES.md §6.4, stage 4) ──
+
+    /** An uploaded reference whose passport text changed since: only a warning, nothing is unpinned (web passportChangedNote). */
+    fun passportChangedNote(freshness: String?, warning: String?): Boolean =
+        freshness == "user_uploaded" && warning == "reference_passport_changed"
 
     fun imageStateKey(state: String?): String = when (state) {
         "missing" -> "hero_img_state_missing"

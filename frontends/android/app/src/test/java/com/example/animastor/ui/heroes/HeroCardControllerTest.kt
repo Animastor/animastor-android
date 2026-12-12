@@ -200,11 +200,18 @@ class HeroCardControllerTest {
         }
     }
 
-    @Test fun `items 4 and 5 - a pinned reference hides the commands, outdated is shown`() {
+    @Test fun `items 4 and 5 - a pinned reference hides the commands, a stale one offers to regenerate`() {
         val yura = HeroFixtures.yura
-        val pinned = HeroCardLogic.voiceBlock(yura, emptyList(), pending = false, listOutdated = true, busy = false, timbreDirty = false)
-        assertTrue(pinned.pinned); assertFalse(pinned.showCommands); assertTrue(pinned.outdated)
-        assertEquals("hero_ref_pinned_hint", pinned.hint)
+        val pinned = HeroCardLogic.voiceBlock(yura, emptyList(), pending = false, listOutdated = false, busy = false, timbreDirty = false)
+        assertTrue(pinned.pinned); assertTrue(pinned.locked); assertFalse(pinned.showCommands); assertFalse(pinned.outdated)
+        assertEquals("hero_ref_pinned_hint", pinned.hint); assertEquals("hero_ref_design", pinned.designKey)
+        // IMAGE_REFERENCES.md §7.1: stale locks nothing — «Перегенерировать», candidates can be pinned at once
+        val stale = HeroCardLogic.voiceBlock(yura, emptyList(), pending = false, listOutdated = true, busy = false, timbreDirty = false)
+        assertTrue(stale.outdated); assertTrue(stale.pinned); assertFalse(stale.locked); assertTrue(stale.showCommands); assertTrue(stale.designEnabled)
+        assertEquals("hero_stale_regenerate", stale.designKey); assertFalse(stale.passportChanged)
+        // an uploaded sample: only the warning, it stays locked
+        val own = HeroCardLogic.voiceBlock(yura.copy(voice = yura.voice!!.copy(reference_freshness = "user_uploaded", reference_warning = "reference_passport_changed")), emptyList(), false, false, false, false)
+        assertTrue(own.passportChanged); assertTrue(own.locked); assertFalse(own.outdated); assertFalse(own.showCommands)
         val outdatedByHero = HeroCardLogic.voiceBlock(yura.copy(voice = yura.voice!!.copy(reference_outdated = true)), null, false, false, false, false)
         assertTrue(outdatedByHero.outdated)
 
