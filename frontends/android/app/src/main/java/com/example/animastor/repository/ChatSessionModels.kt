@@ -9,6 +9,8 @@ data class ChatSessionApi(
     @SerializedName("mode") val mode: String = "chat",
     @SerializedName("topic_id") val topicId: String = "",
     @SerializedName("message_count") val messageCount: Int = 0,
+    /** First ~40 chars of the first user message (server list preview). */
+    val preview: String = "",
     @SerializedName("created_at") val createdAt: Long = 0,
     @SerializedName("updated_at") val updatedAt: Long = 0
 )
