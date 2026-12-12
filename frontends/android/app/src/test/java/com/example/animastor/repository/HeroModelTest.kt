@@ -214,6 +214,14 @@ class HeroModelTest {
         assertEquals(CandidateLine("hero_ref_cand_rejected", "too_short, asr_mismatch"), HeroModel.candidateLine("ready", "failed", listOf("too_short", "asr_mismatch"), null))
     }
 
+    @Test fun `prompt_field_not_english is a warning of its hero, the issue of the book has no hero and is not a broken tile`() {
+        val list = issues("""[{"code":"prompt_field_not_english","hero_id":"yura","fields":["passport.appearance"],"count":1,"findings":[{"field":"passport.appearance","path":"/heroes/yura/passport/appearance","fragment":"x"}],"message":"not in English","blocking":false},
+            {"code":"prompt_field_not_english","fields":["location.description"],"count":1,"message":"the book","blocking":false}]""")
+        assertEquals(listOf("not in English"), HeroModel.heroWarnings(list, "yura").map { it.message })
+        assertEquals(emptyList<HeroIssue>(), HeroModel.heroWarnings(list, "narrator"))
+        assertEquals(emptyList<HeroIssue>(), HeroModel.blockingIssues(list))
+    }
+
     @Test fun `item 11 - duplicateWarnings only possible_duplicate of this hero, evidence cleaned`() {
         val list = issues("""[{"code":"possible_duplicate","hero_id":"koroviev","of":"fagot","evidence":["клетчатый","",3],"blocking":false},
             {"code":"possible_duplicate","hero_id":"fagot","of":"koroviev","blocking":false},{"code":"unknown_key","hero_id":"koroviev","blocking":false}]""")
