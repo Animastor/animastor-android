@@ -103,6 +103,33 @@ class Repository(
         }.getOrNull()
     }
 
+    /** ETag + bytes of the page pictures shown in the editor. */
+    private val pageImages = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Pair<String?, ByteArray>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, Pair<String?, ByteArray>>) = size > 12
+        }
+    )
+
+    /**
+     * The picture of a page — GET /scene/:book/_pages/:page_id/image. The URL
+     * does not change when the page is regenerated, so the copy in memory is
+     * revalidated by ETag on every show. null — not generated (404).
+     */
+    suspend fun getPageImage(bookId: String, pageId: String, buildId: String): ByteArray? {
+        val key = "$buildId/$bookId/$pageId"
+        val cached = pageImages[key]
+        val res = runCatching { api.getSceneImage(bookId, PAGES_CHAPTER, pageId, buildId, cached?.first) }.getOrNull()
+            ?: return cached?.second
+        if (res.code() == 404) {
+            pageImages.remove(key)
+            return null
+        }
+        // 304, or a server hiccup: the copy we have is better than «not generated».
+        val bytes = res.takeIf { it.isSuccessful }?.body()?.bytes() ?: return cached?.second
+        pageImages[key] = res.headers()["ETag"] to bytes
+        return bytes
+    }
+
     suspend fun getBook(bookId: String): BookData {
         Log.d("Repo", "getBook: $bookId")
         return api.getBook(bookId)

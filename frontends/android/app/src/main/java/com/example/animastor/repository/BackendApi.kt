@@ -355,14 +355,16 @@ interface BackendApi {
         @Query("build_id") buildId: String
     ): ResponseBody
 
-    @Streaming
+    /** The picture of a scene or a page (`_pages` / page_id). No @Streaming: the
+     *  body must not be read on the caller's thread. */
     @GET("/api/v1/scene/{bookId}/{chapterId}/{sceneId}/image")
     suspend fun getSceneImage(
         @Path("bookId") bookId: String,
         @Path("chapterId") chapterId: String,
         @Path("sceneId") sceneId: String,
-        @Query("build_id") buildId: String
-    ): ResponseBody
+        @Query("build_id") buildId: String,
+        @Header("If-None-Match") etag: String? = null
+    ): retrofit2.Response<ResponseBody>
 
     @GET("/api/v1/scene/{bookId}/{chapterId}/{sceneId}/waveform")
     suspend fun getSceneWaveform(

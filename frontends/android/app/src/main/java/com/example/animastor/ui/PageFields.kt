@@ -26,6 +26,17 @@ data class PageForm(
     val noAudio: Boolean = false
 )
 
+/** The form of a page as it came from GET /book. */
+fun pageFormOf(page: BookPage): PageForm = PageForm(
+    text = page.text.orEmpty(),
+    audioText = page.audio?.text.orEmpty(),
+    voice = page.audio?.voice.orEmpty(),
+    style = page.style.orEmpty(),
+    prompt = page.image?.prompt.orEmpty(),
+    holdSeconds = page.hold_seconds?.toString().orEmpty(),
+    noAudio = page.audio == null
+)
+
 sealed interface PageFieldsResult {
     data class Ok(val fields: Map<String, Any?>) : PageFieldsResult
     data class Invalid(val errors: List<PageFieldError>) : PageFieldsResult
@@ -63,7 +74,7 @@ fun buildPageFields(form: PageForm, original: BookPage): PageFieldsResult {
     if (hold.isEmpty()) {
         if (originalHold != null) fields["hold_seconds"] = null
     } else {
-        val value = hold.toDoubleOrNull()
+        val value = hold.replace(',', '.').toDoubleOrNull()
         if (value == null || value <= 0.0 || value > PAGE_HOLD_MAX_SECONDS) {
             errors += PageFieldError("hold_seconds", "page_hold_invalid")
         } else if (originalHold == null || value != originalHold) {

@@ -3,6 +3,23 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.7.0 (31) — 2026-12-12 — редактор: страницы в карусели (ветка `feat/editor-pages-carousel`)
+
+Версия поднята, **готово к публикации** — APK не собран и не выложен.
+
+- Нормативно — `animastor-docs` `05-frontend/VBOOK_V5_API.md` §8 «Лента редактора»; паритет —
+  `architecture/ANDROID_WEB_PARITY.md` (решение 2026-12-12), web `feat/editor-pages-carousel`. Backend не менялся.
+- `ui/EditorTape.kt`: лента из `playback_order` — сцена даёт свои юниты, страница один элемент. По ней работают
+  карусель, стрелки и зум; ручной обход `chapters[].scenes[]` в `updateCarousel` / `navigateUnit` убран.
+- Карточка страницы: `GET /scene/:book/_pages/:page_id/image` (`Repository.getPageImage`, копия в памяти
+  ревалидируется по ETag), «Не сгенерировано», зум, подпись с сервера.
+- Панель страницы в редакторе вместо `PageEditorDialog` (удалён); на обложке — «Удалить обложку», на титуле главы —
+  «Пересобрать титул». Таймлайн — озвучка страницы целиком без маркеров, без озвучки скрыт.
+- Поздний ответ картинки прежнего элемента не ложится на новую карточку; переход на другой юнит / страницу из
+  Навигатора сбрасывает несохранённые поля (раньше — только смена сцены).
+- Тесты (JVM): `testDebugUnitTest` 475/0 (`EditorTapeTest`, `PageImageTest`), `lintVitalRelease` OK. На устройстве
+  не проверено.
+
 ## 0.6.0 (30) — 2026-12-12 — карточка героя: портреты обликов и кандидаты (ветка `feat/hero-portraits`)
 
 - Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §6.4, §9.5, `05-frontend/HERO_CARD.md` §6; паритет —

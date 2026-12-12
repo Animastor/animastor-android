@@ -48,12 +48,20 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     private var bookData: BookData? = null
+        set(value) {
+            field = value
+            tape = buildEditorTape(value)
+        }
+    /** The one order of the carousel and its arrows (EditorTape.kt). */
+    private var tape: List<TapeItem> = emptyList()
     private var chapters: List<Chapter> = emptyList()
     /** In-flight external-reload cycle (invalidation → retry/recovery). */
     private var externalReloadJob: Job? = null
     private var currentChIndex = 0
     private var currentScIndex = 0
     private val fieldValues = mutableMapOf<String, String>()
+    /** The tape element [fieldValues] belongs to — another one drops the unsaved edits. */
+    private var fieldValuesKey: String? = null
     /** Backend-served frame-prompt limit (image.prompt / video.action) — fetched once. */
     private var imagePromptMaxChars: Int? = null
     private var errorText: TextView? = null
@@ -534,10 +542,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             val scenes = chapters.getOrNull(nc)?.scenes ?: emptyList()
             val ns = scenes.indexOfFirst { it.scene_id == pos.sceneId }.coerceAtLeast(0)
 
-            if (nc != currentChIndex || ns != currentScIndex) {
+            // Any navigation drops the unsaved edits (web parity) — a page or a
+            // neighbour unit too, not only another scene.
+            val elementKey = positionKey(pos)
+            if (nc != currentChIndex || ns != currentScIndex || elementKey != fieldValuesKey) {
                 currentChIndex = nc
                 currentScIndex = ns
                 fieldValues.clear()
+                fieldValuesKey = elementKey
             }
 
             setSaveLoading(busy = false)
@@ -595,15 +607,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     /** Full-size image zoom dialog (web parity) — opens from the current carousel card. */
     private fun showImageZoom() {
-        val pos = SharedPositionManager.current.value
-        val idx = pos.unitIndex
-        val sc = currentScene() ?: return
-        val units = sc.units ?: emptyList()
-        val current = units.getOrNull(idx) ?: return
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
-        val scId = sc.scene_id ?: return
-        val iuId = current.id ?: "iu${String.format("%04d", idx)}"
+        val item = currentTapeItem() ?: return
+        if (item is TapeItem.Unit && item.unit == null) return
+        if (viewModel.bookId.isBlank()) return
 
         val dialog = android.app.Dialog(requireContext())
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -617,7 +623,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val img = dialog.findViewById<ImageView>(R.id.zoomImage)
         val fallback = dialog.findViewById<View>(R.id.zoomFallback)
         val label = dialog.findViewById<TextView>(R.id.zoomLabel)
-        label.text = "${getString(R.string.navigate_unit)} ${idx + 1}"
+        label.text = tapeLabel(item)
         dialog.findViewById<View>(R.id.zoomBackdrop)?.setOnClickListener { dialog.dismiss() }
         dialog.findViewById<View>(R.id.zoomClose)?.setOnClickListener { dialog.dismiss() }
         dialog.findViewById<View>(R.id.zoomImage)?.setOnClickListener { /* consume — no dismiss on image tap */ }
@@ -626,11 +632,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         zoomDialog = dialog
         dialog.show()
         lifecycleScope.launch {
-            val bytes = try {
-                viewModel.repository.getIuImage(bookId, chId, scId, iuId, viewModel.buildId)
-            } catch (_: Exception) {
-                null
-            }
+            val bytes = tapeImage(item, full = true)
             if (bytes == null) {
                 fallback.visibility = View.VISIBLE
                 img.visibility = View.GONE
@@ -1185,138 +1187,66 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
+    private fun positionKey(pos: ActivePosition): String = "${pos.chapterId}:${pos.sceneId}:${pos.unitIndex}"
+
+    private fun currentTapeIndex(): Int {
+        val pos = SharedPositionManager.current.value
+        return tape.indexOfPosition(pos.chapterId, pos.sceneId, pos.unitIndex)
+    }
+
+    private fun currentTapeItem(): TapeItem? = tape.getOrNull(currentTapeIndex())
+
+    /** The page under the position (null — a scene). */
+    private fun currentPageId(): String? =
+        SharedPositionManager.current.value.takeIf { it.chapterId == PAGES_CHAPTER }?.sceneId
+
+    /** The caption of a tape element: a page — its server label, a unit — «Модуль N». */
+    private fun tapeLabel(item: TapeItem): String = when (item) {
+        is TapeItem.Page -> item.label
+        is TapeItem.Unit -> "${getString(R.string.navigate_unit)} ${item.unitIndex + 1}"
+    }
+
+    /** The picture of a tape element. A page has one file (the player's
+     *  scene-media route); a unit has a capped preview and the original. */
+    private suspend fun tapeImage(item: TapeItem, full: Boolean): ByteArray? {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return null
+        val repo = viewModel.repository
+        val unit = when (item) {
+            is TapeItem.Page -> return repo.getPageImage(bookId, item.sceneId, viewModel.buildId)
+            is TapeItem.Unit -> item.unit ?: return null
+        }
+        val iuId = unit.id ?: "iu${String.format("%04d", item.unitIndex)}"
+        return if (full) runCatching { repo.getIuImage(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId) }.getOrNull()
+        else repo.getIuPreview(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId)
+    }
+
     private fun updateCarousel() {
         val b = binding ?: return
-        val pos = SharedPositionManager.current.value
-        val idx = pos.unitIndex
-
-        val sc = currentScene() ?: return
-        val units = sc.units ?: emptyList()
-        val scenes = chapters.getOrNull(currentChIndex)?.scenes ?: emptyList()
-
-        if (idx > 0 && idx - 1 < units.size) {
-            val prev = units[idx - 1]
-            b.prevUnitCard.visibility = View.VISIBLE
-            loadPreviewImage(b.prevUnitImage, b.prevUnitCard, prev, idx - 1)
-        } else if (idx == 0 && currentScIndex > 0) {
-            val prevSc = scenes.getOrNull(currentScIndex - 1)
-            val prevUnits = prevSc?.units ?: emptyList()
-            if (prevUnits.isNotEmpty()) {
-                b.prevUnitCard.visibility = View.VISIBLE
-                loadPreviewImageForScene(b.prevUnitImage, b.prevUnitCard, currentChIndex, prevSc, prevUnits.last(), prevUnits.size - 1)
-            } else {
-                b.prevUnitCard.visibility = View.INVISIBLE
-                b.prevUnitImage.setImageBitmap(null)
-            }
-        } else if (idx == 0 && currentScIndex == 0 && currentChIndex > 0) {
-            val prevCh = chapters.getOrNull(currentChIndex - 1)
-            val prevChScenes = prevCh?.scenes ?: emptyList()
-            val prevSc = prevChScenes.lastOrNull()
-            val prevUnits = prevSc?.units ?: emptyList()
-            if (prevUnits.isNotEmpty()) {
-                b.prevUnitCard.visibility = View.VISIBLE
-                loadPreviewImageForScene(b.prevUnitImage, b.prevUnitCard, currentChIndex - 1, prevSc, prevUnits.last(), prevUnits.size - 1)
-            } else {
-                b.prevUnitCard.visibility = View.INVISIBLE
-                b.prevUnitImage.setImageBitmap(null)
-            }
-        } else {
-            b.prevUnitCard.visibility = View.INVISIBLE
-            b.prevUnitImage.setImageBitmap(null)
-        }
-
-        val current = units.getOrNull(idx)
-        if (current != null) {
-            b.currentUnitCard.visibility = View.VISIBLE
-            loadPreviewImage(b.currentUnitImage, b.currentUnitCard, current, idx)
-            b.currentIuLabel.text = "${getString(R.string.navigate_unit)} ${idx + 1}"
-        } else {
-            b.currentUnitImage.setImageBitmap(null)
-            b.currentIuLabel.text = ""
-        }
-
-        if (idx + 1 < units.size) {
-            val next = units[idx + 1]
-            b.nextUnitCard.visibility = View.VISIBLE
-            loadPreviewImage(b.nextUnitImage, b.nextUnitCard, next, idx + 1)
-        } else if (idx >= units.size - 1 && currentScIndex < scenes.size - 1) {
-            val nextSc = scenes.getOrNull(currentScIndex + 1)
-            val nextUnits = nextSc?.units ?: emptyList()
-            if (nextUnits.isNotEmpty()) {
-                b.nextUnitCard.visibility = View.VISIBLE
-                loadPreviewImageForScene(b.nextUnitImage, b.nextUnitCard, currentChIndex, nextSc, nextUnits.first(), 0)
-            } else {
-                b.nextUnitCard.visibility = View.INVISIBLE
-                b.nextUnitImage.setImageBitmap(null)
-            }
-        } else if (idx >= units.size - 1 && currentScIndex >= scenes.size - 1 && currentChIndex < chapters.size - 1) {
-            val nextCh = chapters.getOrNull(currentChIndex + 1)
-            val nextChScenes = nextCh?.scenes ?: emptyList()
-            val nextSc = nextChScenes.firstOrNull()
-            val nextUnits = nextSc?.units ?: emptyList()
-            if (nextUnits.isNotEmpty()) {
-                b.nextUnitCard.visibility = View.VISIBLE
-                loadPreviewImageForScene(b.nextUnitImage, b.nextUnitCard, currentChIndex + 1, nextSc, nextUnits.first(), 0)
-            } else {
-                b.nextUnitCard.visibility = View.INVISIBLE
-                b.nextUnitImage.setImageBitmap(null)
-            }
-        } else {
-            b.nextUnitCard.visibility = View.INVISIBLE
-            b.nextUnitImage.setImageBitmap(null)
-        }
+        val at = currentTapeIndex()
+        val current = tape.getOrNull(at)
+        bindCard(b.prevUnitImage, b.prevUnitCard, if (at < 0) null else tape.getOrNull(at - 1))
+        b.currentIuLabel.text = current?.let { tapeLabel(it) }.orEmpty()
+        bindCard(b.currentUnitImage, b.currentUnitCard, current)
+        bindCard(b.nextUnitImage, b.nextUnitCard, if (at < 0) null else tape.getOrNull(at + 1))
     }
 
-    private fun loadPreviewImage(imageView: ImageView, card: MaterialCardView, unit: SceneUnit, index: Int) {
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
-        val scId = currentScene()?.scene_id ?: return
-        val iuId = unit.id ?: "iu${String.format("%04d", index)}"
-        lifecycleScope.launch {
-            val bytes = viewModel.repository.getIuPreview(bookId, chId, scId, iuId, viewModel.buildId)
-            if (bytes == null) {
-                showPreviewMissing(imageView, card)
-                return@launch
-            }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (bmp != null) {
-                imageView.setImageBitmap(bmp)
-                // Reset properties that showPreviewMissing may have changed
-                imageView.scaleType = ImageView.ScaleType.CENTER_CROP
-                imageView.imageTintList = null
-                hidePreviewMissing(card)
-                val dm = resources.displayMetrics
-                val scrDp = dm.widthPixels / dm.density
-                // Web parity: 6% side insets, 20dp gaps, weights 1/1.2/1.
-                // Row width = screen minus 8dp panel margins on each side.
-                val availDp = (scrDp - 16f) * 0.88f - 40f
-                val weight = if (card.id == R.id.currentUnitCard) 1.2f else 1.0f
-                val cardWDp = availDp * weight / 3.2f
-                val hDp = cardWDp * bmp.height / bmp.width
-                // Web parity: min-height 140dp floor on every card
-                val minHPx = (140 * dm.density + 0.5f).toInt()
-                val hPx = maxOf((hDp * dm.density + 0.5f).toInt(), minHPx)
-                val lp = card.layoutParams
-                lp.height = hPx
-                card.layoutParams = lp
-            } else {
-                showPreviewMissing(imageView, card)
-            }
+    private fun bindCard(imageView: ImageView, card: MaterialCardView, item: TapeItem?) {
+        // A slow answer for the previous element must not land on this card.
+        imageView.tag = item?.key
+        if (item == null) {
+            card.visibility = View.INVISIBLE
+            imageView.setImageBitmap(null)
+            return
         }
+        card.visibility = View.VISIBLE
+        loadPreviewImage(imageView, card, item)
     }
 
-    private fun loadPreviewImageForScene(imageView: ImageView, card: MaterialCardView, chIndex: Int, scene: Scene?, unit: SceneUnit, index: Int) {
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val chId = chapters.getOrNull(chIndex)?.chapter_id ?: return
-        val scId = scene?.scene_id ?: return
-        val iuId = unit.id ?: "iu${String.format("%04d", index)}"
+    private fun loadPreviewImage(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
         lifecycleScope.launch {
-            val bytes = viewModel.repository.getIuPreview(bookId, chId, scId, iuId, viewModel.buildId)
-            if (bytes == null) {
-                showPreviewMissing(imageView, card)
-                return@launch
-            }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bytes = tapeImage(item, full = false)
+            if (binding == null || imageView.tag != item.key) return@launch
+            val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             if (bmp != null) {
                 imageView.setImageBitmap(bmp)
                 // Reset properties that showPreviewMissing may have changed
@@ -1390,136 +1320,34 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     private fun navigateUnit(delta: Int) {
-        val pos = SharedPositionManager.current.value
-        val idx = pos.unitIndex
+        val at = currentTapeIndex()
+        if (at < 0) return
+        goToTapeItem(tape.getOrNull(at + delta) ?: return)
+    }
 
-        val sc = currentScene() ?: return
-        val units = sc.units ?: emptyList()
-        val scenes = chapters.getOrNull(currentChIndex)?.scenes ?: emptyList()
-
-        val atStart = idx == 0
-        val atEnd = idx >= units.size - 1
-
-        when {
-            delta < 0 && atStart && currentScIndex > 0 -> {
-                val prevScIndex = currentScIndex - 1
-                val prevSc = scenes.getOrNull(prevScIndex)
-                if (prevSc != null) {
-                    val prevUnits = prevSc.units ?: emptyList()
-                    val prevUnitIndex = (if (prevUnits.isEmpty()) 0 else prevUnits.size - 1).coerceAtLeast(0)
-                    currentScIndex = prevScIndex
-                    fieldValues.clear()
-                    SharedPositionManager.navigateTo(
-                        chapterId = chapters.getOrNull(currentChIndex)?.chapter_id,
-                        sceneId = prevSc.scene_id,
-                        unitId = prevUnits.getOrNull(prevUnitIndex)?.id,
-                        chunkId = null,
-                        unitIndex = prevUnitIndex
-                    )
-                    updatePositionLabel()
-                    updateCarousel()
-                    rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-                    val chId = chapters.getOrNull(currentChIndex)?.chapter_id
-                    if (chId != null && prevSc.scene_id != null) {
-                        playbackViewModel.seekToPosition(chId, prevSc.scene_id, prevUnitIndex, prevUnits.getOrNull(prevUnitIndex)?.id)
-                    }
-                }
-            }
-            delta < 0 && atStart && currentScIndex == 0 && currentChIndex > 0 -> {
-                val prevChIndex = currentChIndex - 1
-                val prevCh = chapters.getOrNull(prevChIndex)
-                val prevChScenes = prevCh?.scenes ?: emptyList()
-                val prevSc = prevChScenes.lastOrNull()
-                if (prevSc != null) {
-                    val prevUnits = prevSc.units ?: emptyList()
-                    val prevUnitIndex = (if (prevUnits.isEmpty()) 0 else prevUnits.size - 1).coerceAtLeast(0)
-                    currentChIndex = prevChIndex
-                    currentScIndex = prevChScenes.size - 1
-                    fieldValues.clear()
-                    SharedPositionManager.navigateTo(
-                        chapterId = prevCh?.chapter_id,
-                        sceneId = prevSc.scene_id,
-                        unitId = prevUnits.getOrNull(prevUnitIndex)?.id,
-                        chunkId = null,
-                        unitIndex = prevUnitIndex
-                    )
-                    updatePositionLabel()
-                    updateCarousel()
-                    rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-                    val chId = prevCh?.chapter_id
-                    if (chId != null && prevSc.scene_id != null) {
-                        playbackViewModel.seekToPosition(chId, prevSc.scene_id, prevUnitIndex, prevUnits.getOrNull(prevUnitIndex)?.id)
-                    }
-                }
-            }
-            delta > 0 && atEnd && currentScIndex < scenes.size - 1 -> {
-                val nextScIndex = currentScIndex + 1
-                val nextSc = scenes.getOrNull(nextScIndex)
-                if (nextSc != null) {
-                    val nextUnits = nextSc.units ?: emptyList()
-                    currentScIndex = nextScIndex
-                    fieldValues.clear()
-                    SharedPositionManager.navigateTo(
-                        chapterId = chapters.getOrNull(currentChIndex)?.chapter_id,
-                        sceneId = nextSc.scene_id,
-                        unitId = nextUnits.firstOrNull()?.id,
-                        chunkId = null,
-                        unitIndex = 0
-                    )
-                    updatePositionLabel()
-                    updateCarousel()
-                    rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-                    val chId = chapters.getOrNull(currentChIndex)?.chapter_id
-                    if (chId != null && nextSc.scene_id != null) {
-                        playbackViewModel.seekToPosition(chId, nextSc.scene_id, 0, nextUnits.firstOrNull()?.id)
-                    }
-                }
-            }
-            delta > 0 && atEnd && currentScIndex >= scenes.size - 1 && currentChIndex < chapters.size - 1 -> {
-                val nextChIndex = currentChIndex + 1
-                val nextCh = chapters.getOrNull(nextChIndex)
-                val nextChScenes = nextCh?.scenes ?: emptyList()
-                val nextSc = nextChScenes.firstOrNull()
-                if (nextSc != null) {
-                    val nextUnits = nextSc.units ?: emptyList()
-                    currentChIndex = nextChIndex
-                    currentScIndex = 0
-                    fieldValues.clear()
-                    SharedPositionManager.navigateTo(
-                        chapterId = nextCh?.chapter_id,
-                        sceneId = nextSc.scene_id,
-                        unitId = nextUnits.firstOrNull()?.id,
-                        chunkId = null,
-                        unitIndex = 0
-                    )
-                    updatePositionLabel()
-                    updateCarousel()
-                    rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-                    val chId = nextCh?.chapter_id
-                    if (chId != null && nextSc.scene_id != null) {
-                        playbackViewModel.seekToPosition(chId, nextSc.scene_id, 0, nextUnits.firstOrNull()?.id)
-                    }
-                }
-            }
-            else -> {
-                if (delta < 0) {
-                    SharedPositionManager.previousUnit(units)
-                } else {
-                    SharedPositionManager.nextUnit(units)
-                }
-                fieldValues.clear()
-                updateCarousel()
-                updatePositionLabel()
-                rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-                updateTimelineSelection()
-                val chId = chapters.getOrNull(currentChIndex)?.chapter_id
-                val scId = sc.scene_id
-                val newIndex = SharedPositionManager.current.value.unitIndex
-                if (chId != null && scId != null) {
-                    playbackViewModel.seekToPosition(chId, scId, newIndex, units.getOrNull(newIndex)?.id)
-                }
-            }
+    /** Position + seekToPosition; a page goes to the player as its media pair
+     *  (_pages / page_id), like from the Navigator. */
+    private fun goToTapeItem(item: TapeItem) {
+        val unitId = (item as? TapeItem.Unit)?.unit?.id
+        if (item is TapeItem.Unit) {
+            currentChIndex = chapters.indexOfFirst { it.chapter_id == item.chapterId }.coerceAtLeast(0)
+            currentScIndex = chapters.getOrNull(currentChIndex)?.scenes.orEmpty()
+                .indexOfFirst { it.scene_id == item.sceneId }.coerceAtLeast(0)
         }
+        fieldValues.clear()
+        fieldValuesKey = item.key
+        SharedPositionManager.navigateTo(
+            chapterId = item.chapterId,
+            sceneId = item.sceneId,
+            unitId = unitId,
+            chunkId = null,
+            unitIndex = item.unitIndex
+        )
+        updatePositionLabel()
+        updateCarousel()
+        rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
+        updateTimelineSelection()
+        playbackViewModel.seekToPosition(item.chapterId, item.sceneId, item.unitIndex, unitId)
     }
 
     private fun currentScene(): Scene? {
@@ -2225,7 +2053,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     /** Cover status + «Добавить / Удалить обложку» (server owns the page and its files). */
-    private fun coverActionsCard(ctx: Context): View {
+    private fun coverActionsCard(ctx: Context, showOpen: Boolean = true): View {
         val card = MaterialCardView(ctx).apply {
             radius = 12f
             cardElevation = 0f
@@ -2244,9 +2072,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         })
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         if (cover != null) {
-            row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+            // On the cover's own panel there is nowhere to go.
+            if (showOpen) row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
                 text = getString(R.string.cover_open)
-                setOnClickListener { openPageEditor(cover.page_id) }
+                setOnClickListener { SharedPositionManager.navigateTo(chapterId = PAGES_CHAPTER, sceneId = cover.page_id) }
             })
             row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
                 text = getString(R.string.cover_delete)
@@ -2263,7 +2092,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         return card
     }
 
-    /** The page panel: the server's page fields, its editor and the cover actions. */
+    /** The page panel in place of the property tabs (web `PageEditor.tsx`): the
+     *  page fields, their own Save, and the cover / title page actions. */
     private fun buildPagePanel(parent: ViewGroup, pageId: String?) {
         val ctx = parent.context
         val bd = bookData ?: return
@@ -2272,36 +2102,110 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, 8)
         }
+        parent.addView(ll)
         ll.addView(sectionLabel(ctx, page?.display_label?.takeIf { it.isNotBlank() } ?: getString(R.string.page_editor_title)))
         if (!pageEditorAvailable(page) || page == null) {
             ll.addView(readOnlyCard(ctx, "page_id", pageId ?: "—"))
-            parent.addView(ll)
             return
         }
-        ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
-            text = getString(R.string.page_editor_title)
-            setOnClickListener { openPageEditor(page.page_id) }
-        })
-        if (page.kind == "cover") {
-            ll.addView(coverActionsCard(ctx))
+        val original = pageFormOf(page)
+        // Typed values live in fieldValues, like the unit fields: a rebuild of
+        // the panel (late book reload) keeps them, a navigation drops them.
+        fun field(name: String, labelRes: Int, value: String, multiline: Boolean = false): View {
+            val key = "page.$name"
+            return inputCard(ctx, getString(labelRes), fieldValues[key] ?: value, multiline, storeKey = key)
         }
-        parent.addView(ll)
+        ll.addView(field("text", R.string.page_field_text, original.text, multiline = true))
+        val audioText = field("audioText", R.string.page_field_audio_text, original.audioText, multiline = true)
+        val voice = field("voice", R.string.page_field_voice, original.voice)
+        val noAudio = android.widget.CheckBox(ctx).apply {
+            text = getString(R.string.page_no_audio)
+            isChecked = fieldValues["page.noAudio"]?.toBoolean() ?: original.noAudio
+        }
+        fun syncAudio() {
+            audioText.isVisible = !noAudio.isChecked
+            voice.isVisible = !noAudio.isChecked
+        }
+        fieldValues["page.noAudio"] = noAudio.isChecked.toString()
+        noAudio.setOnCheckedChangeListener { _, checked ->
+            fieldValues["page.noAudio"] = checked.toString()
+            syncAudio()
+        }
+        syncAudio()
+        ll.addView(noAudio)
+        ll.addView(audioText)
+        ll.addView(voice)
+        ll.addView(field("style", R.string.page_field_style, original.style))
+        ll.addView(field("prompt", R.string.page_field_prompt, original.prompt, multiline = true))
+        ll.addView(field("hold", R.string.page_field_hold, original.holdSeconds))
+        ll.addView(TextView(ctx).apply {
+            text = getString(R.string.page_hold_hint)
+            textSize = 11f
+        })
+        ll.addView(com.google.android.material.button.MaterialButton(ctx).apply {
+            text = getString(R.string.edit_save)
+            setOnClickListener { savePage(page, this) }
+        })
+        when (page.kind) {
+            "cover" -> ll.addView(coverActionsCard(ctx, showOpen = false))
+            "chapter_title" -> (currentTapeItem() as? TapeItem.Page)?.ownerChapterId?.let { chapterId ->
+                ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
+                    text = getString(R.string.title_page_rebuild)
+                    setOnClickListener { confirmRebuildTitlePage(chapterId) }
+                })
+            }
+        }
     }
 
-    private fun openPageEditor(pageId: String) {
+    /** The server copy wins after a save / rebuild of the page. */
+    private fun dropPageEdits() {
+        fieldValues.keys.removeAll { it.startsWith("page.") }
+    }
+
+    private fun savePage(page: BookPage, button: View) {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val page = bookData?.findPage(pageId) ?: return
-        PageEditorDialog.show(
-            context = requireContext(),
-            lifecycleOwner = viewLifecycleOwner,
-            repository = viewModel.repository,
-            bookId = bookId,
-            page = page,
-            onSaved = {
-                // The server decides what became stale: re-read the book.
-                loadAndSync(SharedPositionManager.current.value)
-            }
+        val ctx = requireContext()
+        val form = PageForm(
+            text = fieldValues["page.text"].orEmpty(),
+            audioText = fieldValues["page.audioText"].orEmpty(),
+            voice = fieldValues["page.voice"].orEmpty(),
+            style = fieldValues["page.style"].orEmpty(),
+            prompt = fieldValues["page.prompt"].orEmpty(),
+            holdSeconds = fieldValues["page.hold"].orEmpty(),
+            noAudio = fieldValues["page.noAudio"].toBoolean()
         )
+        val fields = when (val res = buildPageFields(form, page)) {
+            is PageFieldsResult.Invalid -> {
+                val e = res.errors.first()
+                val msg = if (e.messageKey == "page_hold_invalid") getString(R.string.page_hold_invalid)
+                else getString(R.string.page_invalid_field, e.field, e.messageKey)
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                return
+            }
+            is PageFieldsResult.Ok -> res.fields
+        }
+        if (fields.isEmpty()) {
+            Toast.makeText(ctx, R.string.edit_saved, Toast.LENGTH_SHORT).show()
+            return
+        }
+        button.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val response = viewModel.repository.patchPage(bookId, page.page_id, fields)
+                Toast.makeText(
+                    ctx,
+                    if (response.dirty_scenes > 0) getString(R.string.page_saved_dirty, response.dirty_scenes)
+                    else getString(R.string.edit_saved),
+                    Toast.LENGTH_LONG
+                ).show()
+                // The server decides what became stale: re-read the book.
+                if (currentPageId() == page.page_id) dropPageEdits()
+                loadAndSync(SharedPositionManager.current.value)
+            } catch (e: Exception) {
+                button.isEnabled = true
+                Toast.makeText(ctx, e.message ?: e.javaClass.simpleName, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun showAddCoverDialog() {
@@ -2380,9 +2284,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     /** «Пересобрать титул» — the only action that replaces a manual title page (§3). */
-    private fun confirmRebuildTitlePage() {
+    private fun confirmRebuildTitlePage(chapterId: String) {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val chapterId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
         android.app.AlertDialog.Builder(requireContext())
             .setTitle(R.string.title_page_rebuild)
             .setMessage(R.string.title_page_rebuild_confirm)
@@ -2392,6 +2295,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     try {
                         viewModel.repository.rebuildTitlePage(bookId, chapterId)
                         Toast.makeText(requireContext(), R.string.title_page_rebuilt, Toast.LENGTH_SHORT).show()
+                        dropPageEdits()
                         loadAndSync(SharedPositionManager.current.value)
                     } catch (e: Exception) {
                         val message = if (e.message?.contains("no_title_page") == true) getString(R.string.title_page_none)
@@ -2470,7 +2374,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             // the chapter never touches a manually edited title page.
             ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
                 text = getString(R.string.title_page_rebuild)
-                setOnClickListener { confirmRebuildTitlePage() }
+                setOnClickListener { ch.chapter_id?.let { confirmRebuildTitlePage(it) } }
             })
         }
 
@@ -3166,10 +3070,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return
 
-        val sc = currentScene() ?: return
-        val ch = chapters.getOrNull(currentChIndex) ?: return
-        val chId = ch.chapter_id ?: ""
-        val scId = sc.scene_id ?: ""
+        val pageId = currentPageId()
+        b.timelineWaveform.selectionEnabled = pageId == null
+        b.timelineResetButton.isVisible = pageId == null
+        if (pageId != null) {
+            loadPageTimeline(bookId, pageId, buildId)
+            return
+        }
+        val (chId, scId) = mediaPair() ?: return
 
         try {
             val waveformJob = lifecycleScope.launch {
@@ -3188,6 +3096,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             }
             waveformJob.join()
             timingsJob.join()
+            if (binding == null || mediaPair() != chId to scId) return
 
             val wd = waveformData
             val td = timingData
@@ -3205,11 +3114,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 b.timelinePanel.isVisible = true
                 setTimelineCollapsed(timelineCollapsed) // re-apply collapsed strip state
 
-                stopPlayback()
-                mediaPlayer?.release()
-                mediaPlayer = null
-                audioFile?.delete()
-                audioFile = null
+                releaseAudio()
                 loadAudioFileSync()
             } else {
                 b.timelinePanel.isVisible = false
@@ -3219,18 +3124,54 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
+    /** A page has no units: its narration is shown whole, without the timing
+     *  handles; a page without narration has no timeline at all. */
+    private suspend fun loadPageTimeline(bookId: String, pageId: String, buildId: String) {
+        releaseAudio()
+        waveformData = null
+        timingData = null
+        originalTimings = null
+        binding?.timelinePanel?.isVisible = false
+        if (bookData?.findPage(pageId)?.audio == null) return
+        val wd = runCatching {
+            viewModel.repository.getSceneWaveform(bookId, PAGES_CHAPTER, pageId, buildId)
+        }.getOrNull() ?: return
+        val b = binding ?: return
+        if (currentPageId() != pageId) return
+        waveformData = wd
+        audioDurationMs = (wd.duration_sec * 1000).toLong()
+        b.timelineWaveform.setPeaks(wd.peaks)
+        b.timelineWaveform.setDurationMs(audioDurationMs)
+        b.timelinePanel.isVisible = true
+        setTimelineCollapsed(timelineCollapsed)
+        loadAudioFileSync()
+    }
+
+    private fun releaseAudio() {
+        stopPlayback()
+        mediaPlayer?.release()
+        mediaPlayer = null
+        audioFile?.delete()
+        audioFile = null
+    }
+
+    /** The media pair of the position: a page — `_pages` / page_id. */
+    private fun mediaPair(): Pair<String, String>? {
+        currentPageId()?.let { return PAGES_CHAPTER to it }
+        val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return null
+        return chId to (currentScene()?.scene_id ?: return null)
+    }
+
     private fun loadAudioFileSync() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return
-
-        val sc = currentScene() ?: return
-        val ch = chapters.getOrNull(currentChIndex) ?: return
-        val chId = ch.chapter_id ?: ""
-        val scId = sc.scene_id ?: ""
+        val pair = mediaPair() ?: return
+        val (chId, scId) = pair
 
         lifecycleScope.launch {
             try {
                 val bytes = viewModel.repository.getSceneAudio(bookId, chId, scId, buildId)
+                if (binding == null || mediaPair() != pair) return@launch
                 val file = File(requireContext().cacheDir, "scene-${bookId}-${chId}-${scId}.mp3")
                 file.writeBytes(bytes)
                 audioFile = file
@@ -3269,7 +3210,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun startPlayback() {
         val b = binding ?: return
         val pos = SharedPositionManager.current.value
-        val unit = timingData?.units?.getOrNull(pos.unitIndex) ?: return
+        // A page plays its whole narration; a unit — its range on the scene timeline.
+        val (startMs, endMs) = if (currentPageId() != null) 0L to Long.MAX_VALUE
+        else timingData?.units?.getOrNull(pos.unitIndex)?.let { it.start_ms to it.end_ms } ?: return
 
         val file = audioFile
         if (file == null) {
@@ -3300,7 +3243,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val p = mediaPlayer ?: return
         val audioDurationMs = try { p.duration.toLong() } catch (_: Exception) { Long.MAX_VALUE }
         try {
-            p.seekTo(unit.start_ms.toInt())
+            p.seekTo(startMs.toInt())
             p.start()
             isPlaying = true
             b.timelinePlayButton.setImageResource(R.drawable.ic_stop)
@@ -3312,7 +3255,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     try {
                         val cur = p.currentPosition.toLong()
                         b.timelineWaveform.setPlaybackPosition(cur)
-                        if (cur >= unit.end_ms || cur >= audioDurationMs) {
+                        if (cur >= endMs || cur >= audioDurationMs) {
                             stopPlayback()
                         }
                     } catch (_: Exception) {

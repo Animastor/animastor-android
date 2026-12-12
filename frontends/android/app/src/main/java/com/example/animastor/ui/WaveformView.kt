@@ -88,6 +88,14 @@ class WaveformView @JvmOverloads constructor(
     private enum class DragTarget { NONE, START, END }
     private var dragTarget = DragTarget.NONE
 
+    /** Off for a page: its narration has no units, so no range to show or drag. */
+    var selectionEnabled: Boolean = true
+        set(value) {
+            field = value
+            dragTarget = DragTarget.NONE
+            invalidate()
+        }
+
     var onRangeChangeListener: ((startMs: Long, endMs: Long) -> Unit)? = null
     var onRangeChangeEndListener: ((startMs: Long, endMs: Long) -> Unit)? = null
 
@@ -144,10 +152,12 @@ class WaveformView @JvmOverloads constructor(
         val midY = h / 2f
 
         drawWaveform(canvas, drawLeft, drawWidth, midY)
-        drawSelection(canvas, drawLeft, drawWidth, h)
-        drawHandles(canvas, drawLeft, drawWidth, midY, h)
+        if (selectionEnabled) {
+            drawSelection(canvas, drawLeft, drawWidth, h)
+            drawHandles(canvas, drawLeft, drawWidth, midY, h)
+        }
         drawPlayhead(canvas, drawLeft, drawWidth, h)
-        drawTimeLabels(canvas, drawLeft, drawWidth, h)
+        if (selectionEnabled) drawTimeLabels(canvas, drawLeft, drawWidth, h)
     }
 
     private fun drawWaveform(canvas: Canvas, left: Float, drawWidth: Float, midY: Float) {
@@ -249,7 +259,7 @@ class WaveformView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (totalDurationMs <= 0) return false
+        if (totalDurationMs <= 0 || !selectionEnabled) return false
 
         val pad = 12f
         val drawLeft = pad
