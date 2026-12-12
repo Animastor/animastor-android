@@ -240,7 +240,7 @@ class HeroCardDialog(
         if (hero.voice == null) return
         val timbreDirty = controller.draft.timbre != (hero.voice.timbre ?: "")
         val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty, controller.listOverride,
-            controller.listOrigin, controller.listVerdict, controller.listBroken)
+            controller.listOrigin, controller.listVerdict, controller.listBroken, controller.listPassportChanged)
         val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(4)) }
         head.addView(label(ctx, ctx.heroStr("hero_section_reference"), 14f, bold = true).apply { setPadding(0, 0, ctx.dp(8), 0) })
         head.addView(chip(ctx, ctx.heroStr(vb.status.key), on = vb.pinned))
@@ -265,27 +265,28 @@ class HeroCardDialog(
             }.apply { isEnabled = !controller.busy; tag = "hero-ref-regenerate" })
         }
         if (vb.outdated) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_outdated_hint")))
+        if (vb.passportChanged) voiceBox.addView(banner(ctx, ctx.heroStr("hero_ref_passport_changed"), "warn").apply { tag = "hero-ref-passport-changed" })
         if (!controller.unavailable && vb.chooseHint) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_choose_hint")).apply { tag = "hero-ref-choose-hint" })
 
         hero.voice.reference?.let { ref ->
             if (vb.status == HeroModel.ReferenceStatus.MISSING || vb.status == HeroModel.ReferenceStatus.MISMATCH) {
                 voiceBox.addView(banner(ctx, ctx.heroStr(if (vb.status == HeroModel.ReferenceStatus.MISSING) "hero_ref_missing_hint" else "hero_ref_mismatch_hint"), "warn"))
-            } else ref.file?.let { f -> voiceBox.addView(textButton(ctx, "▶ " + ctx.heroStr("hero_voice_play")) { play(refFileName(f)) }) }
-            ref.ref_text?.let { voiceBox.addView(label(ctx, "«$it»", 13f)) }
+            } else ref.file?.let { f -> voiceBox.addView(textButton(ctx, "▶ " + ctx.heroStr("hero_voice_play")) { play(refFileName(f)) }.muted(vb.outdated)) }
+            ref.ref_text?.let { voiceBox.addView(label(ctx, "«$it»", 13f).muted(vb.outdated)) }
             voiceBox.addView(hint(ctx, listOfNotNull(ref.source, ref.model, ref.seed?.let { "seed $it" }, ref.file?.let(::refFileName)).joinToString(" · ")))
             voiceBox.addView(textButton(ctx, ctx.heroStr(if (vb.auto) "hero_ref_replace" else "hero_ref_unpin"), danger = true) { launchAction { controller.unpin() } }.apply { isEnabled = !controller.busy })
         }
 
         if (controller.unavailable) { voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_unavailable"))); return }
 
-        vb.others.forEach { c -> voiceBox.addView(candidateRow(c, vb.pinned)) }
+        vb.others.forEach { c -> voiceBox.addView(candidateRow(c, vb.locked)) }
         if (vb.showNoCandidates) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_no_candidates")))
         if (controller.pending) voiceBox.addView(hint(ctx, ctx.heroStr("hero_ref_pending")).apply { tag = "hero-ref-pending" })
 
         if (vb.showCommands) {
             val actions = row(ctx).apply { setPadding(0, ctx.dp(4), 0, 0) }
             // The ONLY generation command of the card — fired by this click, nowhere else.
-            actions.addView(button(ctx, "✨ " + ctx.heroStr("hero_ref_design")) {
+            actions.addView(button(ctx, "✨ " + ctx.heroStr(vb.designKey)) {
                 val action = HeroCardLogic.clickAction(HeroCardLogic.SOURCE_DESIGN)
                 launchAction { controller.design(action) }
             }.apply { isEnabled = vb.designEnabled; tag = "hero-ref-design" })
@@ -493,6 +494,9 @@ class HeroCardDialog(
             }
         }
 
+    /** A stale reference is shown muted (IMAGE_REFERENCES.md §7.1); the file itself stays. */
+    private fun <T : View> T.muted(stale: Boolean): T = apply { if (stale) alpha = 0.45f }
+
     /** The sha of a picture that can be shown: a missing / changed file has none. */
     private fun shownSha(ref: com.example.animastor.repository.HeroImageRef?, state: String?): String? =
         ref?.sha256?.takeIf { state != "missing" && state != "mismatch" }
@@ -519,7 +523,7 @@ class HeroCardDialog(
                 cornerRadius = ctx.dp(8).toFloat()
                 setStroke(ctx.dp(1), ctx.attrColor(if (selectedLook == lookId) com.google.android.material.R.attr.colorPrimary else com.google.android.material.R.attr.colorOutline, card))
             }
-            card.addView(portraitView(shownSha(ref, state), 96) { controller.portraitBytes(lookId) })
+            card.addView(portraitView(shownSha(ref, state), 96) { controller.portraitBytes(lookId) }.muted(state == "outdated"))
             card.addView(label(ctx, labelText, 12f, bold = true))
             card.addView(hint(ctx, if (ref == null) ctx.heroStr("hero_img_state_none") else ctx.heroStr(HeroModel.imageStateKey(state))))
             if (asBase && ref != null && ref === baseRef) card.addView(chip(ctx, ctx.heroStr("hero_img_as_base")))
@@ -565,7 +569,7 @@ class HeroCardDialog(
         if (pinned?.verification_override == true) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")))
         ref?.let {
             val rowRef = row(ctx)
-            rowRef.addView(portraitView(shownSha(it, state), 72) { controller.portraitBytes(lookId) })
+            rowRef.addView(portraitView(shownSha(it, state), 72) { controller.portraitBytes(lookId) }.muted(state == "outdated"))
             val meta = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
             pinned?.let { c ->
                 meta.addView(label(ctx, listOfNotNull(c.candidate_id, candidateText(c)).joinToString(" · "), 13f).apply { tag = "image-pinned-verdict" })
@@ -573,6 +577,9 @@ class HeroCardDialog(
             }
             meta.addView(hint(ctx, listOfNotNull(it.source, it.model, it.seed?.let { s -> "seed $s" }, it.file?.let(::refFileName)).joinToString(" · ")))
             HeroModel.imageStateHintKey(state)?.let { key -> meta.addView(banner(ctx, ctx.heroStr(key), "warn")) }
+            if (HeroModel.passportChangedNote(data.reference_freshness, data.reference_warning)) {
+                meta.addView(banner(ctx, ctx.heroStr("hero_img_passport_changed"), "warn").apply { tag = "hero-img-passport-changed" })
+            }
             val actions = row(ctx)
             if (ownRef) actions.addView(textButton(ctx, ctx.heroStr("hero_img_unpin"), danger = true) { launchAction { controller.unpinPortrait(lookId) } })
             if (ownRef && broken) actions.addView(button(ctx, ctx.heroStr("hero_img_recreate")) { launchAction { controller.resetPortrait(lookId) } })
@@ -590,7 +597,7 @@ class HeroCardDialog(
 
         if (!readOnly) {
             val actions = row(ctx)
-            actions.addView(button(ctx, "✨ " + ctx.heroStr("hero_img_create")) {
+            actions.addView(button(ctx, "✨ " + ctx.heroStr(if (ref != null && state == "outdated") "hero_stale_regenerate" else "hero_img_create")) {
                 val action = HeroCardLogic.clickAction(HeroCardLogic.SOURCE_IMAGE_DESIGN)
                 launchAction { controller.createPortraits(lookId, action) }
             }.apply { isEnabled = !controller.busy && data.pending != true; tag = "hero-img-create" })
@@ -783,10 +790,11 @@ class HeroCardDialog(
         val portrait = HeroModel.portraitIndex(hero)
         refs.forEachIndexed { i, r ->
             val line = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)) }
-            line.addView(portraitView(shownSha(r, r.state), 64) { controller.imageRefBytes(i) })
+            line.addView(portraitView(shownSha(r, r.state), 64) { controller.imageRefBytes(i) }.muted(r.state == "outdated"))
             val main = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
             val state = if (r.state == null || r.state == "ok") null else ctx.heroStr(HeroModel.imageStateKey(r.state))
             main.addView(hint(ctx, listOfNotNull(r.file?.let(::refFileName), if (i == portrait) ctx.heroStr("hero_img_portrait") else r.kind, state).joinToString(" · ")))
+            if (HeroModel.passportChangedNote(r.freshness, r.warning)) main.addView(hint(ctx, ctx.heroStr("hero_img_passport_changed")))
             val actions = row(ctx)
             if (i != portrait) actions.addView(textButton(ctx, ctx.heroStr("hero_img_make_portrait")) { launchAction { controller.makeImagePortrait(i) } }.apply { isEnabled = !controller.busy })
             actions.addView(textButton(ctx, ctx.heroStr("hero_img_delete"), danger = true) { launchAction { controller.deleteImageRef(i) } }.apply { isEnabled = !controller.busy })

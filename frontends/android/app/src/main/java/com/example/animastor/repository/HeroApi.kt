@@ -296,6 +296,9 @@ data class VoiceCandidatesResponse(
     val reference_status: String? = null,
     /** The pinned reference was made from another timbre (designed only). */
     val reference_outdated: Boolean? = null,
+    /** fresh | stale | user_uploaded; reference_passport_changed (IMAGE_REFERENCES.md §7.1) */
+    val reference_freshness: String? = null,
+    val reference_warning: String? = null,
     /** The pinned reference was accepted by a person past a failed check. */
     val reference_verification_override: Boolean? = null,
     /** AUTO_VOICE_REFERENCE.md (2026-12-06) */
@@ -367,6 +370,8 @@ data class ImageCandidatesResponse(
     val reference: HeroImageRef? = null,
     /** ok | missing | mismatch | outdated */
     val reference_state: String? = null,
+    val reference_freshness: String? = null,
+    val reference_warning: String? = null,
     val reference_origin: String? = null,
     val reference_auto_verdict: String? = null,
     val reference_broken: Boolean? = null,
