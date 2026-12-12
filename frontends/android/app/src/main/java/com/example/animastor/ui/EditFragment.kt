@@ -2,8 +2,13 @@ package com.example.animastor.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -1206,6 +1211,23 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         is TapeItem.Unit -> "${getString(R.string.navigate_unit)} ${item.unitIndex + 1}"
     }
 
+    /** The type badge of a page card — page_kind in words. An unknown kind still
+     *  gets a word: the card is a page either way (web parity pageKindLabel). */
+    private fun pageKindLabel(kind: String?): String = when (kind) {
+        "cover" -> getString(R.string.page_kind_cover)
+        "chapter_title" -> getString(R.string.page_kind_chapter_title)
+        "part_title" -> getString(R.string.page_kind_part_title)
+        "epigraph" -> getString(R.string.page_kind_epigraph)
+        else -> getString(R.string.page_kind_unknown)
+    }
+
+    /** The text a card shows without a picture: a page's text, else a unit's. */
+    private fun tapeText(item: TapeItem?): String? = when (item) {
+        is TapeItem.Page -> item.text
+        is TapeItem.Unit -> item.unit?.text
+        null -> null
+    }
+
     /** The picture of a tape element. A page has one file (the player's
      *  scene-media route); a unit has a capped preview and the original. */
     private suspend fun tapeImage(item: TapeItem, full: Boolean): ByteArray? {
@@ -1233,13 +1255,60 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun bindCard(imageView: ImageView, card: MaterialCardView, item: TapeItem?) {
         // A slow answer for the previous element must not land on this card.
         imageView.tag = item?.key
+        val paper = cardText(card)
+        val kind = cardKind(card)
         if (item == null) {
             card.visibility = View.INVISIBLE
             imageView.setImageBitmap(null)
+            paper?.visibility = View.GONE
+            kind?.visibility = View.GONE
             return
         }
         card.visibility = View.VISIBLE
+        // The type badge is on every page card, with or without a picture.
+        val page = item as? TapeItem.Page
+        if (page != null) {
+            kind?.text = pageKindLabel(page.pageKind)
+            kind?.visibility = View.VISIBLE
+        } else {
+            kind?.visibility = View.GONE
+        }
+        paper?.visibility = View.GONE
         loadPreviewImage(imageView, card, item)
+    }
+
+    /** The text-on-paper view of a card (the three carousel cards only). */
+    private fun cardText(card: MaterialCardView): TextView? {
+        val b = binding ?: return null
+        return when (card.id) {
+            R.id.currentUnitCard -> b.currentIuText
+            R.id.prevUnitCard -> b.prevIuText
+            R.id.nextUnitCard -> b.nextIuText
+            else -> null
+        }
+    }
+
+    /** The kind badge view of a card (the three carousel cards only). */
+    private fun cardKind(card: MaterialCardView): TextView? {
+        val b = binding ?: return null
+        return when (card.id) {
+            R.id.currentUnitCard -> b.currentIuKind
+            R.id.prevUnitCard -> b.prevIuKind
+            R.id.nextUnitCard -> b.nextIuKind
+            else -> null
+        }
+    }
+
+    /** The text of a card without a picture: the cover's first line is larger. */
+    private fun pageTextSpannable(text: String, cover: Boolean): CharSequence {
+        val out = SpannableStringBuilder(text.trim())
+        if (cover && out.isNotEmpty()) {
+            val nl = out.indexOf('\n')
+            val end = if (nl >= 0) nl else out.length
+            out.setSpan(RelativeSizeSpan(1.45f), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return out
     }
 
     private fun loadPreviewImage(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
@@ -1250,6 +1319,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             if (bmp != null) {
                 imageView.setImageBitmap(bmp)
                 // Reset properties that showPreviewMissing may have changed
+                imageView.visibility = View.VISIBLE
                 imageView.scaleType = ImageView.ScaleType.CENTER_CROP
                 imageView.imageTintList = null
                 hidePreviewMissing(card)
@@ -1268,17 +1338,30 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 lp.height = hPx
                 card.layoutParams = lp
             } else {
-                showPreviewMissing(imageView, card)
+                showPreviewMissing(imageView, card, item)
             }
         }
     }
 
-    private fun showPreviewMissing(imageView: ImageView, card: MaterialCardView) {
-        imageView.setImageResource(R.drawable.ic_image_off)
-        imageView.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        imageView.imageTintList = android.content.res.ColorStateList.valueOf(
-            MaterialColors.getColor(imageView, com.google.android.material.R.attr.colorOnSurfaceVariant)
-        )
+    private fun showPreviewMissing(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
+        // A page / a unit with text shows the text on paper instead of the icon;
+        // anything else keeps the image-off icon (web parity CardMissing).
+        val text = tapeText(item)?.takeIf { it.isNotBlank() }
+        val paper = cardText(card)
+        if (text != null && paper != null) {
+            paper.text = pageTextSpannable(text, (item as? TapeItem.Page)?.pageKind == "cover")
+            paper.visibility = View.VISIBLE
+            imageView.setImageBitmap(null)
+            imageView.visibility = View.INVISIBLE
+        } else {
+            paper?.visibility = View.GONE
+            imageView.visibility = View.VISIBLE
+            imageView.setImageResource(R.drawable.ic_image_off)
+            imageView.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            imageView.imageTintList = android.content.res.ColorStateList.valueOf(
+                MaterialColors.getColor(imageView, com.google.android.material.R.attr.colorOnSurfaceVariant)
+            )
+        }
         val label = getString(R.string.iu_not_generated)
         val b = binding
         when (card.id) {
@@ -1303,6 +1386,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     private fun hidePreviewMissing(card: MaterialCardView) {
         val b = binding
+        cardText(card)?.visibility = View.GONE
         when (card.id) {
             R.id.currentUnitCard -> {
                 // currentIuLabel text is managed by updateCarousel —

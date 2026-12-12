@@ -114,6 +114,43 @@
                         android:scaleType="centerCrop"
                         android:importantForAccessibility="no" />
 
+                    <!-- No picture: the page / unit text on paper (web parity) -->
+                    <TextView
+                        android:id="@+id/prevIuText"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:paddingLeft="6dp"
+                        android:paddingRight="6dp"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="20dp"
+                        android:background="@color/page_paper"
+                        android:fontFamily="serif"
+                        android:textColor="@color/page_paper_text"
+                        android:textSize="10sp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:maxLines="7"
+                        android:ellipsize="end"
+                        android:visibility="gone"
+                        android:importantForAccessibility="no" />
+
+                    <!-- The page kind badge — top-left, translucent (web parity) -->
+                    <TextView
+                        android:id="@+id/prevIuKind"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_margin="4dp"
+                        android:paddingHorizontal="5dp"
+                        android:paddingVertical="1dp"
+                        android:background="@drawable/bg_card_kind"
+                        android:textColor="#FFFFFF"
+                        android:textSize="9sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:visibility="gone" />
+
                     <TextView
                         android:id="@+id/prevIuLabel"
                         android:layout_width="match_parent"
@@ -154,6 +191,43 @@
                         android:scaleType="centerCrop"
                         android:importantForAccessibility="no" />
 
+                    <!-- No picture: the page / unit text on paper (web parity) -->
+                    <TextView
+                        android:id="@+id/currentIuText"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:paddingLeft="8dp"
+                        android:paddingRight="8dp"
+                        android:paddingTop="10dp"
+                        android:paddingBottom="24dp"
+                        android:background="@color/page_paper"
+                        android:fontFamily="serif"
+                        android:textColor="@color/page_paper_text"
+                        android:textSize="10sp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:maxLines="7"
+                        android:ellipsize="end"
+                        android:visibility="gone"
+                        android:importantForAccessibility="no" />
+
+                    <!-- The page kind badge — top-left, translucent (web parity) -->
+                    <TextView
+                        android:id="@+id/currentIuKind"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_margin="5dp"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="1dp"
+                        android:background="@drawable/bg_card_kind"
+                        android:textColor="#FFFFFF"
+                        android:textSize="9sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:visibility="gone" />
+
                     <TextView
                         android:id="@+id/currentIuLabel"
                         android:layout_width="match_parent"
@@ -193,6 +267,43 @@
                         android:layout_height="match_parent"
                         android:scaleType="centerCrop"
                         android:importantForAccessibility="no" />
+
+                    <!-- No picture: the page / unit text on paper (web parity) -->
+                    <TextView
+                        android:id="@+id/nextIuText"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:paddingLeft="6dp"
+                        android:paddingRight="6dp"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="20dp"
+                        android:background="@color/page_paper"
+                        android:fontFamily="serif"
+                        android:textColor="@color/page_paper_text"
+                        android:textSize="10sp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:maxLines="7"
+                        android:ellipsize="end"
+                        android:visibility="gone"
+                        android:importantForAccessibility="no" />
+
+                    <!-- The page kind badge — top-left, translucent (web parity) -->
+                    <TextView
+                        android:id="@+id/nextIuKind"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_margin="4dp"
+                        android:paddingHorizontal="5dp"
+                        android:paddingVertical="1dp"
+                        android:background="@drawable/bg_card_kind"
+                        android:textColor="#FFFFFF"
+                        android:textSize="9sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/nextIuLabel"

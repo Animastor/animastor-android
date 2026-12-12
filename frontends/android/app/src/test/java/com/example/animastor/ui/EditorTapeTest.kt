@@ -1,7 +1,10 @@
 package com.example.animastor.ui
 
 import com.example.animastor.repository.BookData
+import com.example.animastor.repository.BookMeta
 import com.example.animastor.repository.BookPage
+import com.example.animastor.repository.BookPart
+import com.example.animastor.repository.BookStructure
 import com.example.animastor.repository.Chapter
 import com.example.animastor.repository.PageAudio
 import com.example.animastor.repository.PlaybackOrderItem
@@ -15,8 +18,8 @@ import org.junit.Test
 /** The same cases as web `features/editor/editorTape.test.ts`. */
 class EditorTapeTest {
 
-    private fun page(id: String, chapter: String?, label: String) = PlaybackOrderItem(
-        kind = "page", page_id = id, chapter_id = chapter, gen_chapter_id = "_pages", gen_scene_id = id, label = label
+    private fun page(id: String, chapter: String?, label: String, kind: String? = null) = PlaybackOrderItem(
+        kind = "page", page_id = id, page_kind = kind, chapter_id = chapter, gen_chapter_id = "_pages", gen_scene_id = id, label = label
     )
 
     private fun scene(ch: String, sc: String) = PlaybackOrderItem(
@@ -68,6 +71,33 @@ class EditorTapeTest {
         assertEquals(TapeItem.Page("_pages", "pg-cover", null, "Обложка"), tape[0])
         assertEquals(TapeItem.Page("_pages", "pg-ch1", "ch-1", "Титул: Глава первая"), tape[6])
         assertNull((tape[9] as TapeItem.Unit).unit) // a scene without units is not skipped
+    }
+
+    @Test fun `a page carries its kind and text — the card badge and the paper`() {
+        val tape = buildEditorTape(
+            book().copy(
+                book = BookMeta(
+                    cover = BookPage(page_id = "pg-cover", kind = "cover", text = "Повесть\nИван Петров"),
+                    structure = BookStructure(
+                        parts = listOf(BookPart(title_page = BookPage(page_id = "pg-part", kind = "part_title", text = "ЧАСТЬ ПЕРВАЯ")))
+                    )
+                ),
+                playback_order = listOf(
+                    page("pg-cover", null, "Обложка", "cover"),
+                    page("pg-part", "ch-1", "Титул: ЧАСТЬ ПЕРВАЯ", "part_title"),
+                    page("pg-notes", "ch-1", "Страница", "notes")
+                )
+            )
+        )
+        val cover = tape[0] as TapeItem.Page
+        assertEquals("cover", cover.pageKind)
+        assertEquals("Повесть\nИван Петров", cover.text)
+        val part = tape[1] as TapeItem.Page
+        assertEquals("part_title", part.pageKind)
+        assertEquals("ЧАСТЬ ПЕРВАЯ", part.text)
+        // An unknown kind is kept as is; a page with no text in the book has nothing on paper.
+        assertEquals("notes", (tape[2] as TapeItem.Page).pageKind)
+        assertNull((tape[2] as TapeItem.Page).text)
     }
 
     @Test fun `no book or no playback_order gives an empty tape`() {

@@ -3,6 +3,7 @@ package com.example.animastor.ui
 import com.example.animastor.repository.BookData
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
+import com.example.animastor.repository.findPage
 import com.example.animastor.repository.playbackOrder
 
 // ═══════════════════════════════════════════════════════════════
@@ -29,13 +30,17 @@ sealed interface TapeItem {
         override val unitIndex: Int
     ) : TapeItem
 
-    /** The pair of a page is `_pages` / page_id; [label] is the server's. */
+    /** The pair of a page is `_pages` / page_id; [label] is the server's.
+     *  [pageKind] is the card's type badge (VBOOK_V5_API.md §8), [text] the text
+     *  on the picture — the card shows it when there is no picture. */
     data class Page(
         override val chapterId: String,
         override val sceneId: String,
         /** The chapter the page belongs to (the cover — null). */
         val ownerChapterId: String?,
-        val label: String
+        val label: String,
+        val pageKind: String? = null,
+        val text: String? = null
     ) : TapeItem {
         override val unitIndex: Int get() = 0
     }
@@ -52,7 +57,12 @@ fun buildEditorTape(book: BookData?): List<TapeItem> {
     }
     return book.playbackOrder().flatMap { el ->
         if (el.kind == "page") {
-            listOf(TapeItem.Page(el.gen_chapter_id, el.gen_scene_id, el.chapter_id, el.label))
+            listOf(
+                TapeItem.Page(
+                    el.gen_chapter_id, el.gen_scene_id, el.chapter_id, el.label,
+                    pageKind = el.page_kind, text = book.findPage(el.gen_scene_id)?.text
+                )
+            )
         } else {
             val units = scenes["${el.gen_chapter_id}:${el.gen_scene_id}"]?.units.orEmpty()
             if (units.isEmpty()) listOf(TapeItem.Unit(el.gen_chapter_id, el.gen_scene_id, null, 0))

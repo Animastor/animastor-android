@@ -321,6 +321,12 @@
     <!-- IU not generated -->
     <string name="play_draft">Черновик</string>
     <string name="iu_not_generated">Не сгенерировано</string>
+    <!-- Метка типа в карточке страницы (VBOOK_V5_API.md §8) -->
+    <string name="page_kind_cover">Обложка</string>
+    <string name="page_kind_chapter_title">Титул главы</string>
+    <string name="page_kind_part_title">Титул части</string>
+    <string name="page_kind_epigraph">Эпиграф</string>
+    <string name="page_kind_unknown">Страница</string>
     <string name="iu_status_label">Изображение ещё не готово</string>
     <string name="image_not_generated">Изображение не сгенерировано</string>
     <string name="video_not_generated">Видео не сгенерировано</string>

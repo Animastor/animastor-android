@@ -250,6 +250,12 @@
     <!-- IU not generated -->
     <string name="play_draft">Draft</string>
     <string name="iu_not_generated">Not generated</string>
+    <!-- A page card's kind badge (VBOOK_V5_API.md §8) -->
+    <string name="page_kind_cover">Cover</string>
+    <string name="page_kind_chapter_title">Chapter title</string>
+    <string name="page_kind_part_title">Part title</string>
+    <string name="page_kind_epigraph">Epigraph</string>
+    <string name="page_kind_unknown">Page</string>
     <string name="iu_status_label">Image not generated yet</string>
     <string name="image_not_generated">Image not generated</string>
     <string name="video_not_generated">Video not generated</string>
