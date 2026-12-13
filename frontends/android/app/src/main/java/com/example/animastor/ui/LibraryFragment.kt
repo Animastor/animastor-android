@@ -20,6 +20,7 @@ import com.example.animastor.repository.LibraryTab
 import com.example.animastor.repository.MyBookAction
 import com.example.animastor.repository.MyBooksModel
 import com.example.animastor.repository.RecentBook
+import com.example.animastor.ui.editor.EditorViewModel
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -54,6 +55,7 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
 
     private var binding: FragmentLibraryBinding? = null
     private val viewModel: GenerateViewModel by activityViewModels { GenerateViewModel.factory }
+    private val editor: EditorViewModel by activityViewModels { EditorViewModel.factory(requireContext()) }
     private var tab: LibraryTab = LibraryTab.MINE
     private var books: List<RecentBook> = emptyList()
     private var loadJob: Job? = null
@@ -285,6 +287,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     private fun open(book: RecentBook) {
         val activity = requireActivity() as MainActivity
         viewLifecycleOwner.lifecycleScope.launch {
+            // Unsaved edits of the open book: «Сохранить / Не сохранять / Отмена».
+            if (book.book_id != viewModel.bookId && !editor.confirmLeaveBook()) return@launch
             binding?.libraryProgress?.visibility = View.VISIBLE
             val result = viewModel.openBookById(book.book_id)
             binding?.libraryProgress?.visibility = View.GONE

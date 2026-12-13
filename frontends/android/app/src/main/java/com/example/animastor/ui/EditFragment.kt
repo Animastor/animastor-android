@@ -26,6 +26,21 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.animastor.R
 import com.example.animastor.databinding.FragmentEditBinding
 import com.example.animastor.repository.*
+import com.example.animastor.ui.editor.ConflictNote
+import com.example.animastor.ui.editor.DraftFields
+import com.example.animastor.ui.editor.DraftStatusView
+import com.example.animastor.ui.editor.DraftStore
+import com.example.animastor.ui.editor.EditorViewModel
+import com.example.animastor.ui.editor.SceneLookPatchView
+import com.example.animastor.ui.editor.TargetKind
+import com.example.animastor.ui.editor.Targets
+import com.example.animastor.ui.editor.bindDraft
+import com.example.animastor.ui.editor.bindDraftFlag
+import com.example.animastor.ui.editor.bindSave
+import com.example.animastor.ui.editor.draftLabels
+import com.example.animastor.ui.editor.focusPlace
+import com.example.animastor.ui.editor.keepFocus
+import com.example.animastor.ui.editor.saveResultPanel
 import com.example.animastor.ui.heroes.HeroCardController
 import com.example.animastor.ui.heroes.HeroCardDialog
 import com.example.animastor.ui.heroes.HeroCardLogic
@@ -51,6 +66,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private val playbackViewModel: PlaybackViewModel by activityViewModels {
         PlaybackViewModel.factory
     }
+    /** The one draft of the book, the open tab and the open hero card — they outlive this screen. */
+    private val editor: EditorViewModel by activityViewModels { EditorViewModel.factory(requireContext()) }
+    private val store: DraftStore get() = editor.store
 
     private var bookData: BookData? = null
         set(value) {
@@ -64,15 +82,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private var externalReloadJob: Job? = null
     private var currentChIndex = 0
     private var currentScIndex = 0
-    private val fieldValues = mutableMapOf<String, String>()
-    /** The server values the scene / unit / chapter fields started from — Save sends
-     *  only the difference ([SceneSave]). Replaced, not cleared: a save in flight
-     *  keeps the map it started with. */
-    private var fieldBase = mutableMapOf<String, String>()
-    /** The tape element [fieldValues] belongs to — another one drops the unsaved edits. */
-    private var fieldValuesKey: String? = null
-    /** Backend-served frame-prompt limit (image.prompt / video.action) — fetched once. */
-    private var imagePromptMaxChars: Int? = null
+    /** What [rebuildContent] has put on screen: the book, the place and the tab. */
+    private var shownKey: String? = null
     private var errorText: TextView? = null
 
     private var mediaPlayer: MediaPlayer? = null
@@ -150,6 +161,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private val CHAPTER_TAB = 1
     private val SCENE_TAB = 2
     private val AUDIO_TAB = 3
+    private val UNITS_TAB = 4
     private val HEROES_TAB = 5
     private val LOCATIONS_TAB = 6
 
@@ -215,6 +227,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
         b.propertyTabs.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                editor.tab = tab.position
+                editor.pendingPlace = null
                 rebuildContent(tab.position)
                 // Update scroll indicators after tab switch; the scroll position
                 // changes asynchronously so we post to the next frame.
@@ -226,7 +240,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             }
         })
 
-        b.saveButton.setOnClickListener { saveToBackend() }
+        b.saveButton.bindSave(editor) { saveDraft() }
+        b.draftStatus.addView(DraftStatusView(requireContext(), editor) { key, field -> openPlace(key, field) })
+        b.saveResult.addView(saveResultPanel(requireContext(), editor) { key, field -> openPlace(key, field) })
         b.positionBar.root.setOnClickListener {
             (requireActivity() as? MainActivity)?.switchToNavigateTab()
         }
@@ -285,8 +301,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         b.timelineWaveform.onRangeChangeListener = { startMs, endMs -> handleRangeChange(startMs, endMs) }
         b.timelineWaveform.onRangeChangeEndListener = { _, _ -> handleRangeChangeEnd() }
 
-        // Default to Units tab (index 4 — Global is now the first tab)
-        b.propertyTabs.getTabAt(4)?.select()
+        // The tab the person left (EditorViewModel), Units by default.
+        shownKey = null
+        selectTab(editor.tab)
 
         // Center the default-selected tab in the scrollable strip: TabLayout's
         // select() scrolls it into view but pins it to the right edge; wait out
@@ -302,24 +319,28 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
         // Backend-served editor limits (frame-prompt char limit). The fetch races
         // with the first loadAndSync — if it lands after the first build, rebuild
-        // the current tab so the counter shows up (fieldValues are preserved).
+        // the current tab so the counter shows up (the typed text is in the draft).
         lifecycleScope.launch {
             val limit = runCatching {
                 viewModel.repository.getConfig().limits?.image_prompt_max_chars
             }.getOrNull()
-            if (limit != null && limit > 0 && imagePromptMaxChars == null) {
-                imagePromptMaxChars = limit
-                binding?.let { rebuildContent(it.propertyTabs.selectedTabPosition.coerceAtLeast(0)) }
+            if (limit != null && limit > 0 && store.promptLimit == null) {
+                store.promptLimit = limit
+                if (bookData != null) rebuildContent(currentTab())
             }
         }
     }
+
+    private fun currentTab(): Int = binding?.propertyTabs?.selectedTabPosition?.coerceAtLeast(0) ?: 0
+
+    private fun selectTab(tab: Int) { binding?.propertyTabs?.getTabAt(tab)?.select() }
 
     private fun observePosition() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 SharedPositionManager.current.collect { pos ->
                     if (pos.chapterId != null) {
-                        loadAndSync(pos)
+                        loadAndSync()
                     } else if (viewModel.bookId.isNotBlank()) {
                         loadBookAndAutoPosition()
                     } else {
@@ -333,6 +354,22 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun observeViewModel() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // The book read by «Сохранить» itself, or before a rotation: show it
+                // as it is — no reload of the timeline, the sound goes on.
+                launch {
+                    store.book.collect { fresh ->
+                        if (fresh != null && fresh !== bookData && store.bookId == viewModel.bookId) {
+                            val old = bookData
+                            bookData = fresh
+                            showBook(old)
+                        }
+                    }
+                }
+                // Another book opens on the default tab.
+                launch {
+                    var known = store.bookId
+                    store.state.collect { if (it.bookId != known) { known = it.bookId; selectTab(editor.tab) } }
+                }
                 // ── Invalidation pipeline (view layer) ──────────────────
                 // The book bundle was mutated outside the editor's own save
                 // flow (AI Assistant patch, another device). Re-read the
@@ -356,14 +393,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     /**
-     * The canonical book JSON changed externally — re-fetch it and drop the
-     * local dirty buffer so [rebuildContent] renders the fresh server values
-     * (fieldValues otherwise keeps pre-change text like the description the
-     * assistant just rewrote). Position/tab selection is preserved; structural
-     * indexes are clamped in case the patch added/removed chapters or scenes.
-     * LOCAL events are ignored on purpose: the editor already re-fetches right
-     * after its own saves (saveToBackend / reloadEntityTable), and dropping
-     * the dirty buffer there would clobber values the user is still typing.
+     * The canonical book JSON changed externally — re-fetch it and compare the
+     * draft with it (§6.3): untouched fields show the fresh values, a typed text
+     * stays and becomes a conflict when its start value changed. Position/tab
+     * selection is preserved; structural indexes are clamped in case the patch
+     * added/removed chapters or scenes. LOCAL events are ignored on purpose: the
+     * editor already re-fetches right after its own writes.
      *
      * Reload failure handling (reload recovery layer): the fetch goes through
      * [GenerateViewModel.resilientReloader] — bounded backoff 1s→2s→5s→10s with
@@ -382,7 +417,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         externalReloadJob = lifecycleScope.launch {
             val result = viewModel.resilientReloader.reload(
                 onRetry = { _, _ -> setUpdateNotice(true) }
-            ) { viewModel.repository.getBook(bookId) }
+            ) { readBook(bookId) }
             val fresh = when (result) {
                 is ResilientReloader.Result.Success -> {
                     setUpdateNotice(false)
@@ -394,27 +429,57 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             }
             // Ignore a book switch that happened while the reload was in flight.
             if (viewModel.bookId != bookId) return@launch
-            bookData = fresh
-            chapters = fresh.chapters ?: emptyList()
-            // Server data wins after an external change: drop the stale buffer
-            // and the passport-override blocks derived from the old JSON.
-            fieldValues.clear()
-            fieldBase = mutableMapOf()
-            passportOverrideBlocks.clear()
-            passportBlocksSceneKey = null
+            acceptBook(fresh)
             if (chapters.isEmpty()) {
                 clearEditor()
                 return@launch
             }
-            currentChIndex = currentChIndex.coerceIn(0, chapters.size - 1)
-            val sceneCount = chapters.getOrNull(currentChIndex)?.scenes?.size ?: 0
-            currentScIndex = if (sceneCount > 0) currentScIndex.coerceIn(0, sceneCount - 1) else 0
-            updateCarousel()
-            updatePositionLabel()
-            rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
             loadTimelineData()
         }
     }
+
+    /** GET /book; a copy that a save has overtaken meanwhile is read again. */
+    private suspend fun readBook(bookId: String): BookData {
+        while (true) {
+            val writes = editor.saver.writes
+            val book = viewModel.repository.getBook(bookId)
+            if (writes == editor.saver.writes) return book
+        }
+    }
+
+    /** A fresh GET /book of the open book: the draft is compared with it, then the screen shows it. */
+    private fun acceptBook(fresh: BookData) {
+        val old = bookData
+        bookData = fresh // first: the collector of store.book has nothing to add
+        editor.openBook(viewModel.bookId)
+        store.reconcile(fresh)
+        showBook(old)
+    }
+
+    /** Show [bookData]; an unchanged book in the same place does not touch the fields on screen. */
+    private fun showBook(old: BookData?) {
+        val fresh = bookData ?: return
+        unsupportedBook = null
+        chapters = fresh.chapters ?: emptyList()
+        syncIndexes()
+        updateCarousel()
+        updatePositionLabel()
+        val changed = fresh != old
+        if (changed || shownKey != contentKey(currentTab())) rebuildContent(currentTab())
+        if (changed) heroCard?.let { it.refresh(HeroModel.findHero(fresh.heroList(), it.heroId)) }
+        // The card that was open before the screen was recreated.
+        if (heroCard == null && !isHidden) editor.openHeroId?.let { id ->
+            HeroModel.findHero(fresh.heroList(), id)?.let { openHeroCard(it) } ?: run { editor.openHeroId = null }
+        }
+    }
+
+    private fun syncIndexes() {
+        val pos = SharedPositionManager.current.value
+        currentChIndex = chapters.indexOfFirst { it.chapter_id == pos.chapterId }.coerceAtLeast(0)
+        currentScIndex = chapters.getOrNull(currentChIndex)?.scenes.orEmpty().indexOfFirst { it.scene_id == pos.sceneId }.coerceAtLeast(0)
+    }
+
+    private fun contentKey(tab: Int): String = "${viewModel.bookId}|${positionKey(SharedPositionManager.current.value)}|$tab"
 
     /** Unobtrusive "retrying automatically…" notice — never an error wall;
      *  content already on screen stays visible and usable underneath. */
@@ -436,11 +501,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         chapters = emptyList()
         currentChIndex = 0
         currentScIndex = 0
-        fieldValues.clear()
-        fieldBase = mutableMapOf()
-        passportOverrideBlocks.clear()
-        passportBlocksSceneKey = null
+        shownKey = null
         val b = binding ?: return
+        b.bottomRow.visibility = View.GONE
         positionLabel()?.text = getString(R.string.navigate_no_position)
         b.errorText.visibility = View.GONE
         b.updateNotice.visibility = View.GONE
@@ -466,35 +529,44 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         setTimelineCollapsed(false)
     }
 
+    /** The first read of a book: nothing to show under the notice yet. */
+    private fun showLoading() {
+        if (bookData != null) return
+        val frame = binding?.contentFrame ?: return
+        frame.removeAllViews()
+        frame.addView(TextView(frame.context).apply { text = getString(R.string.edit_loading); setPadding(0, 24, 0, 0) })
+    }
+
+    /** Neither an old book on screen nor a fresh one: say so. */
+    private fun showLoadFailed(result: ResilientReloader.Result<BookData>) {
+        if (showUnsupportedIfAny(result)) return
+        // "Data really unavailable" vs "network blip": the hard error only
+        // fires when there is nothing on screen yet.
+        if (bookData == null) {
+            binding?.contentFrame?.removeAllViews()
+            showError(getString(R.string.edit_load_failed))
+        }
+    }
+
     private fun loadBookAndAutoPosition() {
         binding?.emptyState?.visibility = View.GONE
-        setSaveLoading(busy = true, isSaving = false)
+        showLoading()
         lifecycleScope.launch {
             val bookId = viewModel.bookId
             val result = viewModel.resilientReloader.reload(
                 onRetry = { _, _ -> setUpdateNotice(true) }
-            ) { viewModel.repository.getBook(bookId) }
+            ) { readBook(bookId) }
             setUpdateNotice(false)
-            val bd = when (result) {
+            if (viewModel.bookId != bookId) return@launch
+            val fresh = when (result) {
                 is ResilientReloader.Result.Success -> result.value
                 is ResilientReloader.Result.PermanentFailure,
-                is ResilientReloader.Result.TransientFailure -> {
-                    setSaveLoading(busy = false)
-                    if (showUnsupportedIfAny(result)) return@launch
-                    if (bookData == null) {
-                        saveButtonSetError(getString(R.string.edit_load_failed))
-                    }
-                    return@launch
-                }
+                is ResilientReloader.Result.TransientFailure -> { showLoadFailed(result); return@launch }
             }
-            unsupportedBook = null
-            if (viewModel.bookId != bookId) return@launch
-            bookData = bd
-            chapters = bd.chapters ?: emptyList()
-            setSaveLoading(busy = false)
+            acceptBook(fresh)
             // VBook 5: the editor opens on the first element of playback_order
             // (the cover page of a fresh v5 book), never on a guessed chapter.
-            val first = bd.firstElementPosition()
+            val first = fresh.firstElementPosition()
             if (first != null) {
                 SharedPositionManager.navigateTo(
                     chapterId = first.first,
@@ -507,19 +579,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
-    private fun loadAndSync(pos: ActivePosition) {
+    private fun loadAndSync() {
         if (viewModel.bookId.isBlank()) {
-            bookData = null
-            chapters = emptyList()
-            positionLabel()?.text = getString(R.string.navigate_no_position)
-            binding?.errorText?.visibility = View.GONE
-            binding?.emptyState?.visibility = View.VISIBLE
-            setSaveLoading(false)
-            binding?.contentFrame?.removeAllViews()
+            clearEditor()
             return
         }
         binding?.emptyState?.visibility = View.GONE
-        setSaveLoading(busy = true, isSaving = false)
+        showLoading()
+        // The tape has moved; the typed edits stay in the draft (§6.5).
+        if (bookData != null && store.book.value === bookData && shownKey != contentKey(currentTab())) showBook(bookData)
         lifecycleScope.launch {
             val bookId = viewModel.bookId
             // Reload recovery layer: bounded backoff + connectivity fast path.
@@ -528,50 +596,19 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             // error is reserved for the initial load (nothing on screen yet).
             val result = viewModel.resilientReloader.reload(
                 onRetry = { _, _ -> setUpdateNotice(true) }
-            ) { viewModel.repository.getBook(bookId) }
+            ) { readBook(bookId) }
+            setUpdateNotice(false)
+            if (viewModel.bookId != bookId) return@launch
             when (result) {
                 is ResilientReloader.Result.Success -> {
-                    setUpdateNotice(false)
-                    if (viewModel.bookId != bookId) return@launch
-                    unsupportedBook = null
-                    bookData = result.value
-                    chapters = bookData?.chapters ?: emptyList()
+                    binding?.errorText?.visibility = View.GONE
+                    acceptBook(result.value)
                     viewModel.snapshotCurrentBook()
+                    loadTimelineData()
                 }
                 is ResilientReloader.Result.PermanentFailure,
-                is ResilientReloader.Result.TransientFailure -> {
-                    setUpdateNotice(false)
-                    setSaveLoading(busy = false)
-                    if (showUnsupportedIfAny(result)) return@launch
-                    // "Data really unavailable" vs "network blip": the hard
-                    // error only fires when there is nothing on screen yet.
-                    if (bookData == null) {
-                        saveButtonSetError(getString(R.string.edit_load_failed))
-                    }
-                    return@launch
-                }
+                is ResilientReloader.Result.TransientFailure -> showLoadFailed(result)
             }
-
-            val nc = chapters.indexOfFirst { it.chapter_id == pos.chapterId }.coerceAtLeast(0)
-            val scenes = chapters.getOrNull(nc)?.scenes ?: emptyList()
-            val ns = scenes.indexOfFirst { it.scene_id == pos.sceneId }.coerceAtLeast(0)
-
-            // Any navigation drops the unsaved edits (web parity) — a page or a
-            // neighbour unit too, not only another scene.
-            val elementKey = positionKey(pos)
-            if (nc != currentChIndex || ns != currentScIndex || elementKey != fieldValuesKey) {
-                currentChIndex = nc
-                currentScIndex = ns
-                fieldValues.clear()
-                fieldBase = mutableMapOf()
-                fieldValuesKey = elementKey
-            }
-
-            setSaveLoading(busy = false)
-            updateCarousel()
-            updatePositionLabel()
-            rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
-            loadTimelineData()
         }
     }
 
@@ -825,7 +862,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 reloadEntityTable()
             } catch (e: Exception) {
                 Log.e("EditFragment", "entity create failed", e)
-                showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
+                showError("${e::class.simpleName}: ${e.message ?: "unknown"}")
             }
         }
     }
@@ -836,7 +873,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val ctx = requireContext()
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         val message = TextView(ctx).apply {
-            text = getString(def.deleteConfirmRes)
+            text = getString(def.deleteConfirmRes) + lostEdits(feminine = true) { it == Targets.location(id) }
             textSize = 14f
             setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
             setLineSpacing(0f, 1.45f)
@@ -862,13 +899,21 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     when (kind) {
                         EntityKind.LOCATION -> viewModel.repository.deleteLocation(bookId, id)
                     }
+                    store.dropTargets { it == Targets.location(id) }
                     reloadEntityTable()
                 } catch (e: Exception) {
                     Log.e("EditFragment", "entity delete failed", e)
-                    showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
+                    showError("${e::class.simpleName}: ${e.message ?: "unknown"}")
                 }
             }
         }.show()
+    }
+
+    /** « Несохранённые правки … тоже пропадут: N.» — for a delete confirmation; "" when there are none. */
+    private fun lostEdits(feminine: Boolean, match: (String) -> Boolean): String {
+        val n = store.countTargets(match)
+        if (n == 0) return ""
+        return " " + getString(if (feminine) R.string.draft_delete_warning_f else R.string.draft_delete_warning, n.toString())
     }
 
     /** Re-fetch the canonical book and rebuild the current tab — the table
@@ -876,9 +921,9 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun reloadEntityTable() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {
-            bookData = runCatching { viewModel.repository.getBook(bookId) }.getOrNull()
-            chapters = bookData?.chapters ?: emptyList()
-            rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
+            store.markBookStale() // the read below may fail
+            val fresh = runCatching { readBook(bookId) }.getOrNull() ?: return@launch
+            if (viewModel.bookId == bookId) acceptBook(fresh)
         }
     }
 
@@ -1103,7 +1148,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 }
             } catch (e: Exception) {
                 Log.e("EditFragment", "structure create failed", e)
-                showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
+                showError("${e::class.simpleName}: ${e.message ?: "unknown"}")
             }
         }
     }
@@ -1114,8 +1159,13 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val def = structureDef(kind)
         val ctx = requireContext()
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        val targets = when (kind) {
+            StructureKind.CHAPTER -> DraftFields.structureTargets(bookData, SceneSave.Kind.CHAPTER, id, null, null)
+            StructureKind.SCENE -> DraftFields.structureTargets(bookData, SceneSave.Kind.SCENE, chapterId, id, null)
+            StructureKind.UNIT -> DraftFields.structureTargets(bookData, SceneSave.Kind.UNIT, chapterId, sceneId, id)
+        }
         val message = TextView(ctx).apply {
-            text = getString(def.deleteConfirmRes)
+            text = getString(def.deleteConfirmRes) + lostEdits(feminine = kind != StructureKind.UNIT, targets)
             textSize = 14f
             setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
             setLineSpacing(0f, 1.45f)
@@ -1161,10 +1211,11 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     // Local Cache Invalidation: remove deleted scenes from the
                     // player queue so they cannot be played from stale state.
                     playbackViewModel.removeDeletedScenesFromQueue(deletedSceneKeys)
+                    store.dropTargets(targets)
                     reloadStructureAndReposition()
                 } catch (e: Exception) {
                     Log.e("EditFragment", "structure delete failed", e)
-                    showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
+                    showError("${e::class.simpleName}: ${e.message ?: "unknown"}")
                 }
             }
         }.show()
@@ -1176,11 +1227,11 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun reloadStructureAndReposition() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {
-            val fresh = runCatching { viewModel.repository.getBook(bookId) }.getOrNull() ?: return@launch
-            bookData = fresh
-            chapters = fresh.chapters ?: emptyList()
+            store.markBookStale() // the read below may fail
+            val fresh = runCatching { readBook(bookId) }.getOrNull() ?: return@launch
+            if (viewModel.bookId != bookId) return@launch
             val pos = SharedPositionManager.current.value
-            val chs = chapters
+            val chs = fresh.chapters ?: emptyList()
             if (chs.isNotEmpty()) {
                 var chIdx = chs.indexOfFirst { it.chapter_id == pos.chapterId }
                 if (chIdx < 0) chIdx = 0
@@ -1198,7 +1249,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     unitIndex = unitIndex
                 )
             }
-            rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
+            acceptBook(fresh)
         }
     }
 
@@ -1416,7 +1467,52 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private fun navigateUnit(delta: Int) {
         val at = currentTapeIndex()
         if (at < 0) return
+        editor.pendingPlace = null
         goToTapeItem(tape.getOrNull(at + delta) ?: return)
+    }
+
+    /** The place of a draft field (the «Не сохранено» list, a failed check): element → tab → focus. */
+    private fun openPlace(key: String, field: String) {
+        val p = DraftFields.parseTarget(key)
+        if (p.kind == TargetKind.HERO) {
+            if (heroCard?.heroId != p.id) {
+                selectTab(HEROES_TAB)
+                openHeroCard(DraftFields.findHero(bookData, p.id) ?: return)
+            }
+            heroCard?.focusField(field)
+            return
+        }
+        heroCard?.dismiss()
+        val here = currentTapeItem()
+        fun inScene(ch: String, sc: String) = here is TapeItem.Unit && here.chapterId == ch && here.sceneId == sc
+        val target: TapeItem? = when (p.kind) {
+            TargetKind.PAGE -> tape.firstOrNull { it is TapeItem.Page && it.sceneId == p.id }
+            TargetKind.UNIT -> tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId && it.unit?.id == p.unitId }
+            TargetKind.SCENE -> if (inScene(p.chapterId, p.sceneId)) here
+                else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId }
+            TargetKind.CHAPTER -> if (here is TapeItem.Unit && here.chapterId == p.chapterId) here
+                else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId }
+            // A page has no tabs: the book and the locations are shown from a scene.
+            else -> if (here is TapeItem.Unit) here else tape.firstOrNull { it is TapeItem.Unit }
+        }
+        if (target != null && target.key != here?.key) goToTapeItem(target)
+        when (p.kind) {
+            TargetKind.BOOK -> selectTab(0)
+            TargetKind.CHAPTER -> selectTab(CHAPTER_TAB)
+            TargetKind.SCENE -> selectTab(if (field.startsWith("audio.")) AUDIO_TAB else SCENE_TAB)
+            TargetKind.UNIT -> selectTab(UNITS_TAB)
+            TargetKind.LOCATION -> selectTab(LOCATIONS_TAB)
+            else -> {}
+        }
+        editor.pendingPlace = EditorViewModel.PendingPlace(key, field)
+        focusPending()
+    }
+
+    /** Focus the field [openPlace] asked for once it is on screen. */
+    private fun focusPending() {
+        val want = editor.pendingPlace ?: return
+        val frame = binding?.contentFrame ?: return
+        if (focusPlace(frame, DraftStore.placeOf(want.key, want.field))) editor.pendingPlace = null
     }
 
     /** Position + seekToPosition; a page goes to the player as its media pair
@@ -1428,9 +1524,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             currentScIndex = chapters.getOrNull(currentChIndex)?.scenes.orEmpty()
                 .indexOfFirst { it.scene_id == item.sceneId }.coerceAtLeast(0)
         }
-        fieldValues.clear()
-        fieldBase = mutableMapOf()
-        fieldValuesKey = item.key
         SharedPositionManager.navigateTo(
             chapterId = item.chapterId,
             sceneId = item.sceneId,
@@ -1440,7 +1533,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         )
         updatePositionLabel()
         updateCarousel()
-        rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
+        rebuildContent(currentTab())
         updateTimelineSelection()
         playbackViewModel.seekToPosition(item.chapterId, item.sceneId, item.unitIndex, unitId)
     }
@@ -1450,14 +1543,28 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     private fun rebuildContent(tab: Int) {
+        val b = binding ?: return
+        // The same place redrawn (a save, a fresh book): the cursor and the scroll stay.
+        val key = contentKey(tab)
+        if (key == shownKey) {
+            val scroll = b.contentScroll.scrollY
+            keepFocus(b.contentFrame) { buildContent(tab) }
+            b.contentScroll.post { binding?.contentScroll?.scrollTo(0, scroll) }
+        } else buildContent(tab)
+        shownKey = key
+        focusPending()
+    }
+
+    private fun buildContent(tab: Int) {
         try {
             val frame = binding?.contentFrame ?: return
             frame.removeAllViews()
+            // «Сохранить» belongs to the whole draft: it is on every tab and on the pages.
+            binding?.bottomRow?.visibility = if (unsupportedBook != null || bookData == null) View.GONE else View.VISIBLE
             // VBook 3.1 book: a final state, not an error to retry (VBOOK_FORMAT_V4.md §9).
             unsupportedBook?.let { info ->
                 buildUnsupportedBook(frame, info)
                 binding?.entityAddButton?.visibility = View.GONE
-                binding?.saveButton?.visibility = View.GONE
                 return
             }
             // A page (cover / part title / epigraph / chapter title) is edited
@@ -1465,19 +1572,16 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             val pos = SharedPositionManager.current.value
             if (pos.chapterId == PAGES_CHAPTER) {
                 binding?.tabContainer?.visibility = View.GONE
-                binding?.saveButton?.visibility = View.GONE
                 binding?.entityAddButton?.visibility = View.GONE
                 buildPagePanel(frame, pos.sceneId)
                 return
             }
             binding?.tabContainer?.visibility = View.VISIBLE
-            // The hero card saves itself; the editor button has nothing to send there.
-            binding?.saveButton?.visibility = if (tab == HEROES_TAB) View.GONE else View.VISIBLE
             when (tab) {
                 0 -> buildGlobalFields(frame)
                 1 -> buildChapterFields(frame)
                 2 -> buildSceneFields(frame)
-                3 -> buildFields(frame, listOf("voice", "full_text"))
+                3 -> buildFields(frame, SceneSave.SCENE_AUDIO_KEYS)
                 4 -> buildUnitFields(frame)
                 HEROES_TAB -> buildHeroesTab(frame)
                 LOCATIONS_TAB -> buildLocationsFields(frame)
@@ -1612,35 +1716,23 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         ll.addView(readOnlyCard(ctx, "id", u.id ?: ""))
         ll.addView(readOnlyCard(ctx, getString(R.string.field_type), u.type ?: ""))
         // text is editable
-        val textKey = "text"
-        val textVal = u.text ?: ""
-        SceneSave.seedField(fieldValues, fieldBase, textKey, textVal)
-        ll.addView(inputCard(ctx, fieldLabel(textKey), fieldValues[textKey] ?: textVal, textVal.length > 80, storeKey = textKey))
+        val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
+        val target = Targets.unit(chId, sc.scene_id ?: return, u.id ?: return)
+        ll.addView(draftCard(ctx, target, "text"))
 
         // Audio section
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
-        listOf("audio.speaker", "audio.text").forEach { key ->
-            val v = readUnitField(u, key)
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (key == "audio.text" && (fieldValues[key]?.length ?: 0) > 80), storeKey = key))
-        }
+        listOf("audio.speaker", "audio.text").forEach { ll.addView(draftCard(ctx, target, it)) }
 
         // Image section
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_image)))
         listOf("image.shot", "image.prompt", "image.negative").forEach { key ->
-            val v = readUnitField(u, key)
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (key == "image.prompt" && (fieldValues[key]?.length ?: 0) > 80), storeKey = key,
-                maxLength = if (key == "image.prompt") imagePromptMaxChars else null))
+            ll.addView(draftCard(ctx, target, key, maxLength = if (key == "image.prompt") store.promptLimit else null))
         }
 
         // Video section
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_video)))
-        listOf("video.action").forEach { key ->
-            val v = readUnitField(u, key)
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key, maxLength = imagePromptMaxChars))
-        }
+        ll.addView(draftCard(ctx, target, "video.action", maxLength = store.promptLimit))
 
         parent.addView(ll)
     }
@@ -1699,30 +1791,33 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     /** Re-read GET /book after a hero action; the open card follows the fresh hero. */
     private suspend fun refreshAfterHeroChange() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val fresh = runCatching { viewModel.repository.getBook(bookId) }.getOrNull() ?: return
+        store.markBookStale() // the read below may fail: «Сохранить» needs the new rev
+        val fresh = runCatching { readBook(bookId) }.getOrNull() ?: return
         if (viewModel.bookId != bookId) return
-        bookData = fresh
-        chapters = fresh.chapters ?: emptyList()
+        acceptBook(fresh)
         viewModel.repository.notifyBookChanged(bookId)
         viewModel.markUnsavedChanges()
-        val tab = binding?.propertyTabs?.selectedTabPosition ?: 0
-        if (tab == HEROES_TAB || tab == 2) rebuildContent(tab)
-        heroCard?.let { card -> card.refresh(HeroModel.findHero(fresh.heroList(), card.heroId)) }
     }
 
     private fun openHeroCard(hero: Hero) {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         heroCard?.dismiss()
+        editor.openHeroId = hero.id
         val controller = HeroCardController(viewModel.repository.heroes, bookId, hero) { refreshAfterHeroChange() }
-        val card = HeroCardDialog(
+        var card: HeroCardDialog? = null
+        card = HeroCardDialog(
             ctx = requireContext(),
             scope = lifecycleScope,
             controller = controller,
+            editor = editor,
+            onSave = { saveDraft() },
+            onOpenPlace = { key, field -> openPlace(key, field) },
             data = { heroCardData() },
             onNavigate = { chId, scId -> openSceneFromHero(chId, scId) },
             pickFile = { mime, cb -> pendingPick = cb; pickLauncher.launch(mime) },
             readUri = { uri -> readPickedFile(uri) },
-            onClosed = { heroCard = null },
+            // Closed by the person; a recreated screen opens it again (openHeroId stays).
+            onClosed = { if (heroCard === card) { heroCard = null; editor.openHeroId = null } },
         )
         heroCard = card
         card.show()
@@ -1738,7 +1833,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val mime = cr.getType(uri) ?: "application/octet-stream"
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
         if (bytes.size > 20 * 1024 * 1024) {
-            showSaveError(getString(R.string.edit_load_failed))
+            showError(getString(R.string.edit_load_failed))
             return@runCatching null
         }
         Triple(name, mime, bytes)
@@ -1749,7 +1844,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val ch = chapters.firstOrNull { it.chapter_id == chapterId } ?: return
         val sc = (ch.scenes ?: emptyList()).firstOrNull { it.scene_id == sceneId } ?: ch.scenes?.firstOrNull() ?: return
         SharedPositionManager.navigateTo(chapterId = chapterId, sceneId = sc.scene_id, unitId = sc.units?.firstOrNull()?.id, chunkId = null, unitIndex = 0)
-        binding?.propertyTabs?.getTabAt(2)?.select()
+        selectTab(SCENE_TAB)
     }
 
     private fun showAddHeroDialog() {
@@ -1832,7 +1927,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                         }
                         refreshAfterHeroChange()
                     } catch (e: Exception) {
-                        showSaveError(ctx.uiText(HeroCardLogic.errorText(e)))
+                        showError(ctx.uiText(HeroCardLogic.errorText(e)))
                     }
                 }
             }
@@ -1919,7 +2014,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                             viewModel.repository.heroes.assignLook(bookId, h.id, value.ifEmpty { null }, LookAssignment(emptyList(), listOf(HeroSceneRef(chId, scId))))
                             refreshAfterHeroChange()
                         } catch (e: Exception) {
-                            showSaveError(ctx.uiText(HeroCardLogic.errorText(e)))
+                            showError(ctx.uiText(HeroCardLogic.errorText(e)))
                         }
                     }
                 }
@@ -1951,7 +2046,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         chapters = emptyList()
         heroCard?.dismiss()
         binding?.errorText?.visibility = View.GONE
-        rebuildContent(binding?.propertyTabs?.selectedTabPosition ?: 0)
+        rebuildContent(currentTab())
         return true
     }
 
@@ -1996,7 +2091,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val bd = bookData
         // Locations come at the top level from the API (separate locations.json),
         // not from bible.locations. Fallback to bible.locations for legacy data.
-        val locations = bd?.locations ?: bd?.bible?.locations ?: emptyMap()
+        val locations = DraftFields.bookLocations(bd)
 
         val ll = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -2011,7 +2106,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 setPadding(0, 8, 0, 8)
             })
         } else {
-            locations.forEach { (key, loc) ->
+            locations.keys.forEach { key ->
                 val card = MaterialCardView(ctx).apply {
                     layoutParams = ViewGroup.MarginLayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2034,43 +2129,19 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     showDeleteConfirmDialog(EntityKind.LOCATION, locId)
                 })
 
-                // storeKey prefixes with the location id so per-location fields
-                // don't collide in the shared fieldValues map.
-                val prefix = "loc.$locId."
-                inner.addView(inputCard(ctx, getString(R.string.field_name), loc.name ?: "", false, boldValue = true, storeKey = "${prefix}name"))
-                inner.addView(inputCard(ctx, getString(R.string.field_description), loc.description ?: "", (loc.description?.length ?: 0) > 80, storeKey = "${prefix}description"))
+                val target = Targets.location(locId)
+                inner.addView(draftCard(ctx, target, "name", boldValue = true))
+                inner.addView(draftCard(ctx, target, "description"))
 
                 // ── Global environment template ──
-                val env = loc.environment
-                val envLabel = TextView(ctx).apply {
+                inner.addView(TextView(ctx).apply {
                     text = getString(R.string.field_environment)
                     textSize = 12f
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                     setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSecondary))
                     setPadding(0, 8, 0, 4)
-                }
-                inner.addView(envLabel)
-
-                val envKeys = listOf(
-                    "time" to getString(R.string.field_time),
-                    "season" to getString(R.string.field_season),
-                    "lighting" to getString(R.string.field_lighting),
-                    "weather" to getString(R.string.field_weather),
-                    "mood" to getString(R.string.field_mood),
-                    "atmosphere" to getString(R.string.field_atmosphere)
-                )
-                envKeys.forEach { (envKey, envLabelText) ->
-                    val v = when (envKey) {
-                        "time" -> env?.time ?: ""
-                        "season" -> env?.season ?: ""
-                        "lighting" -> env?.lighting ?: ""
-                        "weather" -> env?.weather ?: ""
-                        "mood" -> env?.mood ?: ""
-                        "atmosphere" -> env?.atmosphere ?: ""
-                        else -> ""
-                    }
-                    inner.addView(inputCard(ctx, envLabelText, v, v.length > 80, storeKey = "${prefix}environment.$envKey"))
-                }
+                })
+                DraftFields.LOCATION_ENV_KEYS.forEach { inner.addView(draftCard(ctx, target, "environment.$it")) }
 
                 card.addView(inner)
                 ll.addView(card)
@@ -2104,41 +2175,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         // ── Section: Book Metadata ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_tabs_global_book)))
 
-        val bookMeta = bd?.book
-        val bookKeys = listOf("title", "author", "language")
-        val bookValues = mapOf(
-            "title" to (bookMeta?.title ?: ""),
-            "author" to (bookMeta?.author ?: ""),
-            "language" to (bookMeta?.language ?: "")
-        )
-        bookKeys.forEach { key ->
-            if (!fieldValues.containsKey(key)) fieldValues[key] = bookValues[key] ?: ""
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: "", false, storeKey = key))
-        }
+        listOf("title", "author", "language").forEach { ll.addView(draftCard(ctx, Targets.BOOK, it)) }
 
         // ── Section: World (Bible) ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_tabs_global_world)))
-
-        val bible = bd?.bible
-        val worldKeys = listOf("country", "epoch", "render_style", "lighting_default")
-        val worldValues = mapOf(
-            "country" to (bible?.country ?: ""),
-            "epoch" to (bible?.epoch ?: ""),
-            "render_style" to (bible?.render_rules?.style ?: ""),
-            "lighting_default" to (bible?.render_rules?.lighting_default ?: "")
-        )
-        worldKeys.forEach { key ->
-            if (!fieldValues.containsKey(key)) fieldValues[key] = worldValues[key] ?: ""
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: "", false, storeKey = key))
-        }
+        listOf("country", "epoch", "render_style", "lighting_default").forEach { ll.addView(draftCard(ctx, Targets.BOOK, it)) }
 
         // ── Section: Audio / Narration Voice ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
-
-        val narrationVoice = bookMeta?.defaults?.narration_voice ?: ""
-        val voiceKey = "narration_voice"
-        if (!fieldValues.containsKey(voiceKey)) fieldValues[voiceKey] = narrationVoice
-        ll.addView(inputCard(ctx, getString(R.string.field_narrator_instruction), fieldValues[voiceKey] ?: "", false, storeKey = voiceKey))
+        ll.addView(draftCard(ctx, Targets.BOOK, "narration_voice"))
 
         // ── Section: Book cover (VBOOK_V5_API.md §3) ──
         ll.addView(sectionLabel(ctx, getString(R.string.cover_section)))
@@ -2188,7 +2233,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     /** The page panel in place of the property tabs (web `PageEditor.tsx`): the
-     *  page fields, their own Save, and the cover / title page actions. */
+     *  page fields and the cover / title page actions; saved with the whole draft. */
     private fun buildPagePanel(parent: ViewGroup, pageId: String?) {
         val ctx = parent.context
         val bd = bookData ?: return
@@ -2203,43 +2248,26 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             ll.addView(readOnlyCard(ctx, "page_id", pageId ?: "—"))
             return
         }
-        val original = pageFormOf(page)
-        // Typed values live in fieldValues, like the unit fields: a rebuild of
-        // the panel (late book reload) keeps them, a navigation drops them.
-        fun field(name: String, labelRes: Int, value: String, multiline: Boolean = false): View {
-            val key = "page.$name"
-            return inputCard(ctx, getString(labelRes), fieldValues[key] ?: value, multiline, storeKey = key)
-        }
-        ll.addView(field("text", R.string.page_field_text, original.text, multiline = true))
-        val audioText = field("audioText", R.string.page_field_audio_text, original.audioText, multiline = true)
-        val voice = field("voice", R.string.page_field_voice, original.voice)
-        val noAudio = android.widget.CheckBox(ctx).apply {
+        val target = Targets.page(page.page_id)
+        ll.addView(draftCard(ctx, target, "text", multiline = true))
+        val audioText = draftCard(ctx, target, "audioText", multiline = true)
+        val voice = draftCard(ctx, target, "voice")
+        ll.addView(android.widget.CheckBox(ctx).apply {
             text = getString(R.string.page_no_audio)
-            isChecked = fieldValues["page.noAudio"]?.toBoolean() ?: original.noAudio
-        }
-        fun syncAudio() {
-            audioText.isVisible = !noAudio.isChecked
-            voice.isVisible = !noAudio.isChecked
-        }
-        fieldValues["page.noAudio"] = noAudio.isChecked.toString()
-        noAudio.setOnCheckedChangeListener { _, checked ->
-            fieldValues["page.noAudio"] = checked.toString()
-            syncAudio()
-        }
-        syncAudio()
-        ll.addView(noAudio)
+            bindDraftFlag(store, target, "noAudio") { off ->
+                audioText.isVisible = !off
+                voice.isVisible = !off
+            }
+        })
+        ll.addView(ConflictNote(ctx, editor, target, "noAudio"))
         ll.addView(audioText)
         ll.addView(voice)
-        ll.addView(field("style", R.string.page_field_style, original.style))
-        ll.addView(field("prompt", R.string.page_field_prompt, original.prompt, multiline = true))
-        ll.addView(field("hold", R.string.page_field_hold, original.holdSeconds))
+        ll.addView(draftCard(ctx, target, "style"))
+        ll.addView(draftCard(ctx, target, "prompt", multiline = true, maxLength = store.promptLimit))
+        ll.addView(draftCard(ctx, target, "hold"))
         ll.addView(TextView(ctx).apply {
             text = getString(R.string.page_hold_hint)
             textSize = 11f
-        })
-        ll.addView(com.google.android.material.button.MaterialButton(ctx).apply {
-            text = getString(R.string.edit_save)
-            setOnClickListener { savePage(page, this) }
         })
         when (page.kind) {
             "cover" -> ll.addView(coverActionsCard(ctx, showOpen = false))
@@ -2248,57 +2276,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     text = getString(R.string.title_page_rebuild)
                     setOnClickListener { confirmRebuildTitlePage(chapterId) }
                 })
-            }
-        }
-    }
-
-    /** The server copy wins after a save / rebuild of the page. */
-    private fun dropPageEdits() {
-        fieldValues.keys.removeAll { it.startsWith("page.") }
-    }
-
-    private fun savePage(page: BookPage, button: View) {
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val ctx = requireContext()
-        val form = PageForm(
-            text = fieldValues["page.text"].orEmpty(),
-            audioText = fieldValues["page.audioText"].orEmpty(),
-            voice = fieldValues["page.voice"].orEmpty(),
-            style = fieldValues["page.style"].orEmpty(),
-            prompt = fieldValues["page.prompt"].orEmpty(),
-            holdSeconds = fieldValues["page.hold"].orEmpty(),
-            noAudio = fieldValues["page.noAudio"].toBoolean()
-        )
-        val fields = when (val res = buildPageFields(form, page)) {
-            is PageFieldsResult.Invalid -> {
-                val e = res.errors.first()
-                val msg = if (e.messageKey == "page_hold_invalid") getString(R.string.page_hold_invalid)
-                else getString(R.string.page_invalid_field, e.field, e.messageKey)
-                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                return
-            }
-            is PageFieldsResult.Ok -> res.fields
-        }
-        if (fields.isEmpty()) {
-            Toast.makeText(ctx, R.string.edit_saved, Toast.LENGTH_SHORT).show()
-            return
-        }
-        button.isEnabled = false
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val response = viewModel.repository.patchPage(bookId, page.page_id, fields)
-                Toast.makeText(
-                    ctx,
-                    if (response.dirty_scenes > 0) getString(R.string.page_saved_dirty, response.dirty_scenes)
-                    else getString(R.string.edit_saved),
-                    Toast.LENGTH_LONG
-                ).show()
-                // The server decides what became stale: re-read the book.
-                if (currentPageId() == page.page_id) dropPageEdits()
-                loadAndSync(SharedPositionManager.current.value)
-            } catch (e: Exception) {
-                button.isEnabled = true
-                Toast.makeText(ctx, e.message ?: e.javaClass.simpleName, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2339,7 +2316,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     viewModel.repository.addCover(bookId, title, authorEt.text?.toString()?.trim())
                     dialog.dismiss()
                     Toast.makeText(ctx, R.string.edit_saved, Toast.LENGTH_SHORT).show()
-                    loadAndSync(SharedPositionManager.current.value)
+                    loadAndSync()
                 } catch (e: Exception) {
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
                     val message = if (e.message?.contains("cover_exists") == true) getString(R.string.cover_exists)
@@ -2352,14 +2329,16 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     private fun confirmDeleteCover() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
+        val target = bookData?.book?.cover?.page_id?.let { Targets.page(it) }
         android.app.AlertDialog.Builder(requireContext())
             .setTitle(R.string.cover_delete)
-            .setMessage(R.string.cover_delete_confirm)
+            .setMessage(getString(R.string.cover_delete_confirm) + lostEdits(feminine = true) { it == target })
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.cover_delete) { _, _ ->
                 lifecycleScope.launch {
                     try {
                         val res = viewModel.repository.deleteCover(bookId)
+                        store.dropTargets { it == target }
                         val cleanup = res.cleanup
                         if (cleanup != null && !cleanup.complete) {
                             Toast.makeText(
@@ -2369,7 +2348,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                             ).show()
                         }
                         SharedPositionManager.navigateTo(chapterId = null, sceneId = null)
-                        loadAndSync(SharedPositionManager.current.value)
+                        loadAndSync()
                     } catch (e: Exception) {
                         Toast.makeText(requireContext(), e.message ?: e.javaClass.simpleName, Toast.LENGTH_LONG).show()
                     }
@@ -2390,8 +2369,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     try {
                         viewModel.repository.rebuildTitlePage(bookId, chapterId)
                         Toast.makeText(requireContext(), R.string.title_page_rebuilt, Toast.LENGTH_SHORT).show()
-                        dropPageEdits()
-                        loadAndSync(SharedPositionManager.current.value)
+                        loadAndSync()
                     } catch (e: Exception) {
                         val message = if (e.message?.contains("no_title_page") == true) getString(R.string.title_page_none)
                         else e.message ?: e.javaClass.simpleName
@@ -2461,10 +2439,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 val chId = ch.chapter_id ?: return@entityCardHead
                 showDeleteStructureConfirm(StructureKind.CHAPTER, chId, null, chId)
             })
-            // VBook 5: the stored field is `title` (web parity); the form key stays `chapter_title`.
-            val chTitleKey = "chapter_title"
-            SceneSave.seedField(fieldValues, fieldBase, chTitleKey, ch.title ?: "")
-            ll.addView(inputCard(ctx, fieldLabel(chTitleKey), fieldValues[chTitleKey] ?: "", false, storeKey = chTitleKey))
+            // VBook 5: the stored field is `title` (web parity).
+            ch.chapter_id?.let { ll.addView(draftCard(ctx, Targets.chapter(it), "title")) }
             // The title page is rebuilt only by this explicit action (§3): renaming
             // the chapter never touches a manually edited title page.
             ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
@@ -2497,11 +2473,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
         // scene_id is a read-only system field (kept in JSON style)
         ll.addView(readOnlyCard(ctx, "scene_id", sc.scene_id ?: "—"))
-        listOf("scene_title", "type", "style").forEach { key ->
-            val v = readField(sc, key)
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
-        }
+        val target = Targets.scene(chId ?: return, scId ?: return)
+        listOf("scene_title", "type", "style").forEach { ll.addView(draftCard(ctx, target, it)) }
 
         // ── Book problems: scene participants that are no hero (unknown_participant) ──
         buildBookProblems(ll)
@@ -2509,191 +2482,17 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         // ── Section: Characters (participants + looks + one-off look patch) ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_characters)))
         buildSceneLooks(ll, sc)
-        val participantsKey = "participants"
-        val participantsVal = readField(sc, participantsKey)
-        SceneSave.seedField(fieldValues, fieldBase, participantsKey, participantsVal)
-        ll.addView(inputCard(ctx, fieldLabel(participantsKey), fieldValues[participantsKey] ?: participantsVal, false, storeKey = participantsKey))
-        buildPassportOverrideSection(ll, sc)
+        ll.addView(draftCard(ctx, target, "participants"))
+        // Per-scene passport overrides: they replace the GLOBAL passport for THIS scene only.
+        ll.addView(SceneLookPatchView(ctx, editor, target))
 
         // ── Section: Location ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_location)))
-        listOf("location.id", "env.time", "env.lighting", "env.weather", "env.mood", "env.atmosphere", "env.country", "env.epoch").forEach { key ->
-            val v = readField(sc, key)
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
-        }
+        listOf("location.id", "env.time", "env.lighting", "env.weather", "env.mood", "env.atmosphere", "env.country", "env.epoch")
+            .forEach { ll.addView(draftCard(ctx, target, it)) }
 
         parent.addView(ll)
     }
-
-    // ======================================================
-    // Scene Character Overrides
-    // ======================================================
-    // Per-scene passport overrides — each block binds a character id to a set of
-    // passport fields that override the GLOBAL passport for THIS scene only.
-    // A block is "used" when a character id AND at least one field are filled —
-    // used blocks auto-append a fresh empty block below. The number of used
-    // blocks is capped by the scene's participants count.
-
-    private val passportOverrideFields = listOf(
-        "appearance", "clothes", "video_tokens"
-    )
-
-    private class PassportOverrideBlock(var charId: String = "") {
-        val fields = mutableMapOf<String, String>()
-        fun isUsed(): Boolean = charId.isNotBlank() && fields.values.any { it.isNotBlank() }
-        /** Truly empty — no charId AND no field values (safe to trim away). */
-        fun isEmpty(): Boolean = charId.isBlank() && fields.values.all { it.isBlank() }
-    }
-
-    private val passportOverrideBlocks = mutableListOf<PassportOverrideBlock>()
-    private var passportBlocksSceneKey: String? = null
-
-    /** (Re)build the override blocks from the current scene on scene change. */
-    private fun ensurePassportBlocks(sc: Scene) {
-        val key = "${currentChIndex}/${currentScIndex}"
-        if (passportBlocksSceneKey == key) return
-        passportBlocksSceneKey = key
-        passportOverrideBlocks.clear()
-        (sc.look_patch ?: emptyMap()).forEach { (charId, p) ->
-            val block = PassportOverrideBlock(charId)
-            SceneLooks.LOOK_PATCH_FIELDS.forEach { f ->
-                SceneLooks.lookPatchText(SceneLooks.patchValue(p, f)).takeIf { it.isNotEmpty() }?.let { block.fields[f] = it }
-            }
-            passportOverrideBlocks.add(block)
-        }
-        // Always keep at least one (possibly empty) free block
-        if (passportOverrideBlocks.isEmpty()) passportOverrideBlocks.add(PassportOverrideBlock())
-    }
-
-    /** Max usable blocks = scene participants count (unlimited when empty). */
-    private fun passportOverrideLimit(sc: Scene): Int {
-        val raw = fieldValues["participants"]?.takeIf { it.isNotBlank() }
-            ?: sc.participants?.joinToString(", ") ?: ""
-        if (raw.isBlank()) return Int.MAX_VALUE
-        return raw.split(",").map { it.trim() }.count { it.isNotEmpty() }
-    }
-
-    private fun buildPassportOverrideSection(parent: ViewGroup, sc: Scene) {
-        val ctx = parent.context
-        ensurePassportBlocks(sc)
-
-        val limit = passportOverrideLimit(sc)
-        if (limit != Int.MAX_VALUE) {
-            parent.addView(TextView(ctx).apply {
-                text = getString(R.string.overrides_limit_hint, limit)
-                textSize = 12f
-                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-                setPadding(0, 0, 0, 4)
-            })
-        }
-
-        val container = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        parent.addView(container)
-
-        passportOverrideBlocks.forEach { block ->
-            container.addView(buildPassportBlockCard(ctx, container, sc, block))
-        }
-        // Ensure one trailing free block after the used ones
-        if (passportOverrideBlocks.lastOrNull()?.isUsed() == true) {
-            maybeAppendPassportBlock(container, sc)
-        }
-    }
-
-    private fun buildPassportBlockCard(ctx: Context, container: LinearLayout, sc: Scene, block: PassportOverrideBlock): View {
-        val card = MaterialCardView(ctx).apply {
-            layoutParams = ViewGroup.MarginLayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).also { it.setMargins(0, 0, 0, 6) }
-            radius = 12f
-            cardElevation = 1f
-            setContentPadding(12, 8, 12, 8)
-        }
-        val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-
-        inner.addView(overrideFieldCard(ctx, getString(R.string.field_character_id), block.charId, false) { v ->
-            block.charId = v.trim()
-            maybeAppendPassportBlock(container, sc)
-            markDirty()
-        })
-
-        passportOverrideFields.forEach { field ->
-            val v = block.fields[field] ?: ""
-            inner.addView(overrideFieldCard(ctx, passportFieldLabel(field), v, v.length > 80) { newVal ->
-                block.fields[field] = newVal
-                maybeAppendPassportBlock(container, sc)
-                markDirty()
-            })
-        }
-
-        card.addView(inner)
-        return card
-    }
-
-    /** Input card that writes into a PassportOverrideBlock (no shared storeKey). */
-    private fun overrideFieldCard(ctx: Context, label: String, value: String, multiline: Boolean, onChange: (String) -> Unit): View {
-        val til = TextInputLayout(ctx).apply {
-            hint = label
-            isHintEnabled = true
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-        }
-        val et = TextInputEditText(ctx).apply {
-            setText(value)
-            textSize = 14f
-            if (multiline) {
-                minLines = 3
-                gravity = android.view.Gravity.TOP or android.view.Gravity.START
-            }
-            setPadding(12, 10, 12, 10)
-            addTextChangedListener(simpleWatcher { onChange(it) })
-        }
-        til.addView(et)
-        return MaterialCardView(ctx).apply {
-            layoutParams = ViewGroup.MarginLayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).also { it.setMargins(0, 0, 0, 8) }
-            radius = 12f
-            cardElevation = 2f
-            addView(til)
-        }
-    }
-
-    /**
-     * Called after every edit in an override block. Keeps the block list tidy per spec:
-     *   - trims trailing empty blocks so at most ONE free block remains;
-     *   - when the last block becomes used, appends a fresh empty block
-     *     (within the participants limit).
-     */
-    private fun maybeAppendPassportBlock(container: LinearLayout, sc: Scene) {
-        // Collapse multiple trailing TRULY-empty blocks into a single free block.
-        // Only remove blocks with no charId and no field values — never yank a block
-        // the user is currently typing into (e.g. charId filled but fields not yet).
-        while (passportOverrideBlocks.size >= 2 &&
-            passportOverrideBlocks.last().isEmpty() &&
-            passportOverrideBlocks[passportOverrideBlocks.size - 2].isEmpty()) {
-            passportOverrideBlocks.removeAt(passportOverrideBlocks.size - 1)
-            if (container.childCount > 0) container.removeViewAt(container.childCount - 1)
-        }
-        val last = passportOverrideBlocks.lastOrNull() ?: return
-        if (!last.isUsed()) return
-        val usedCount = passportOverrideBlocks.count { it.isUsed() }
-        if (usedCount >= passportOverrideLimit(sc)) return
-        passportOverrideBlocks.add(PassportOverrideBlock())
-        container.addView(buildPassportBlockCard(container.context, container, sc, passportOverrideBlocks.last()))
-    }
-
-    /**
-     * The flat look_patch.<hero>.<field> keys for the scene PATCH — diffed against
-     * the scene's stored look_patch (SceneLooks.lookPatchFields, web lookPatchFields):
-     * a cleared field goes out as "" and is removed server-side.
-     */
-    private fun buildLookPatchFields(sc: Scene): Map<String, String> =
-        SceneLooks.lookPatchFields(
-            passportOverrideBlocks.filter { it.isUsed() }.map { SceneLooks.LookPatchBlock(it.charId, it.fields.toMap()) },
-            sc.look_patch,
-        )
 
     private fun sectionLabel(ctx: Context, text: String): View = TextView(ctx).apply {
         this.text = text
@@ -2703,123 +2502,17 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         setPadding(0, 16, 0, 4)
     }
 
+    /** Scene-level fields of the Audio tab. */
     private fun buildFields(parent: ViewGroup, keys: List<String>) {
         val ctx = parent.context
-        val sc = currentScene() ?: return
-        val sceneValues = keys.associateWith { key -> readField(sc, key) }
+        val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
+        val scId = currentScene()?.scene_id ?: return
         val ll = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, 8)
         }
-        keys.forEach { key ->
-            val v = sceneValues[key] ?: ""
-            SceneSave.seedField(fieldValues, fieldBase, key, v)
-            ll.addView(inputCard(ctx, fieldLabel(key), fieldValues[key] ?: v, (fieldValues[key]?.length ?: 0) > 80, storeKey = key))
-        }
+        keys.forEach { ll.addView(draftCard(ctx, Targets.scene(chId, scId), it)) }
         parent.addView(ll)
-    }
-
-    private fun readField(sc: Scene, key: String): String {
-        val env = sc.location?.environment
-        return when (key) {
-            "scene_id" -> sc.scene_id ?: ""
-            "scene_title" -> sc.scene_title ?: ""
-            "type" -> sc.type ?: ""
-            "style" -> sc.style ?: ""
-            "location.id" -> sc.location?.id ?: ""
-            "env.time" -> env?.time ?: ""
-            "env.lighting" -> env?.lighting ?: ""
-            "env.weather" -> env?.weather ?: ""
-            "env.mood" -> env?.mood ?: ""
-            "env.atmosphere" -> env?.atmosphere ?: ""
-            "env.country" -> env?.country ?: ""
-            "env.epoch" -> env?.epoch ?: ""
-            "participants" -> sc.participants?.joinToString(", ") ?: ""
-            "voice" -> sc.audio?.voice ?: ""
-            "full_text" -> sc.audio?.full_text ?: ""
-            else -> ""
-        }
-    }
-
-    private fun readUnitField(u: SceneUnit, key: String): String {
-        return when (key) {
-            "id" -> u.id ?: ""
-            "type" -> u.type ?: ""
-            "text" -> u.text ?: ""
-            "audio.speaker" -> u.audio?.speaker ?: ""
-            "audio.text" -> u.audio?.text ?: ""
-            "image.shot" -> u.image?.shot ?: ""
-            "image.prompt" -> u.image?.prompt ?: ""
-            "image.negative" -> u.image?.negative ?: ""
-            "video.action" -> u.video?.action ?: ""
-            else -> ""
-        }
-    }
-
-    /**
-     * Localized hint label for an editor field key. Technical keys (id, type,
-     * *_id, *_version, created_at, location.id, ...) intentionally stay in raw
-     * JSON style — only user-facing fields are translated. The key itself is
-     * always preserved as the storeKey — labels are display-only.
-     */
-    private fun fieldLabel(key: String): String = when (key) {
-        "type" -> getString(R.string.field_type)
-        "text" -> getString(R.string.field_text)
-        "audio.speaker" -> getString(R.string.field_speaker)
-        "audio.text" -> getString(R.string.field_audio_text)
-        "image.shot" -> getString(R.string.field_shot)
-        "image.prompt" -> getString(R.string.field_prompt)
-        "image.negative" -> getString(R.string.field_negative)
-        "video.action" -> getString(R.string.field_action)
-        "chapter_title" -> getString(R.string.field_chapter_title)
-        "scene_title" -> getString(R.string.field_scene_title)
-        "style" -> getString(R.string.field_style)
-        "env.time" -> getString(R.string.field_time)
-        "env.lighting" -> getString(R.string.field_lighting)
-        "env.weather" -> getString(R.string.field_weather)
-        "env.mood" -> getString(R.string.field_mood)
-        "env.atmosphere" -> getString(R.string.field_atmosphere)
-        "env.country" -> getString(R.string.field_country)
-        "env.epoch" -> getString(R.string.field_epoch)
-        "participants" -> getString(R.string.field_participants)
-        "voice" -> getString(R.string.field_voice)
-        "full_text" -> getString(R.string.field_full_text)
-        "title" -> getString(R.string.field_title)
-        "author" -> getString(R.string.field_author)
-        "language" -> getString(R.string.field_language)
-        "country" -> getString(R.string.field_country)
-        "epoch" -> getString(R.string.field_epoch)
-        "render_style" -> getString(R.string.field_render_style)
-        "lighting_default" -> getString(R.string.field_lighting_default)
-        "narration_voice" -> getString(R.string.field_narrator_instruction)
-        else -> key
-    }
-
-    /**
-     * Localized label for a passport field key (e.g.
-     * "char.<id>.passport.appearance" → localized Appearance).
-     */
-    private fun passportFieldLabel(key: String): String = when (key.substringAfterLast('.')) {
-        "appearance" -> getString(R.string.field_appearance)
-        "clothes" -> getString(R.string.field_clothes)
-        "video_tokens" -> getString(R.string.field_video_tokens)
-        else -> key
-    }
-
-    private fun markDirty() {
-        binding?.saveButton?.text = "${getString(R.string.edit_save)} *"
-    }
-
-    private fun saveButtonSetError(message: String) {
-        binding?.saveButton?.apply {
-            text = getString(R.string.edit_save)
-            isEnabled = true
-            alpha = 1.0f
-        }
-        binding?.errorText?.apply {
-            text = message
-            visibility = View.VISIBLE
-        }
     }
 
     private fun readOnlyCard(ctx: Context, label: String, value: String, boldValue: Boolean = false): View {
@@ -2851,42 +2544,37 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
-    private fun inputCard(ctx: Context, label: String, value: String, multiline: Boolean, boldValue: Boolean = false, storeKey: String? = null, maxLength: Int? = null): View {
-        val key = storeKey ?: label
-        fieldValues[key] = value
+    /** The input of one draft field with its conflict note. The text lives in the draft only:
+     *  the input follows it and writes to it ([bindDraft]). Technical keys keep their JSON name. */
+    private fun draftCard(
+        ctx: Context, target: String, field: String,
+        multiline: Boolean = false, boldValue: Boolean = false, maxLength: Int? = null,
+    ): View {
         val til = TextInputLayout(ctx).apply {
-            hint = label
+            hint = draftLabels(ctx).fieldLabel(target, field)
             isHintEnabled = true
             boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            // Backend-served frame-prompt limit (image.prompt / video.action): live
-            // character counter + hard length filter — the user sees the limit
-            // before pressing Save (the server rejects over-limit saves).
+            // Backend-served frame-prompt limit: live character counter + typing
+            // stops at it (the server rejects over-limit saves).
             if (maxLength != null) {
                 setCounterEnabled(true)
                 setCounterMaxLength(maxLength)
             }
         }
         val et = TextInputEditText(ctx).apply {
-            setText(value)
             textSize = 14f
-            if (multiline) {
+            if (multiline || store.fieldValue(target, field).length > 80) {
                 minLines = 3
                 gravity = android.view.Gravity.TOP or android.view.Gravity.START
             }
             if (boldValue) {
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
-            if (maxLength != null) {
-                filters = arrayOf(android.text.InputFilter.LengthFilter(maxLength))
-            }
             setPadding(12, 10, 12, 10)
-            addTextChangedListener(simpleWatcher {
-                fieldValues[key] = it
-                markDirty()
-            })
+            bindDraft(store, target, field, maxLength)
         }
         til.addView(et)
-        return MaterialCardView(ctx).apply {
+        val card = MaterialCardView(ctx).apply {
             layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2894,6 +2582,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             radius = 12f
             cardElevation = 2f
             addView(til)
+        }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(card)
+            addView(ConflictNote(ctx, editor, target, field))
         }
     }
 
@@ -2907,221 +2601,19 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
-    private fun saveToBackend() {
-        try {
-            val bd = bookData
-            if (bd == null) {
-                showSaveError("No book data")
-                return
-            }
-
-            val bookId = viewModel.bookId.takeIf { it.isNotBlank() }
-            if (bookId == null) {
-                showSaveError("No bookId")
-                return
-            }
-
-            val selectedTab = binding?.propertyTabs?.selectedTabPosition ?: 0
-
-            // Global tab (0) — save book-level metadata via lightweight PATCH
-            if (selectedTab == 0) {
-                setSaveLoading(true)
-                lifecycleScope.launch {
-                    try {
-                        // Build a map of only the fields that actually changed.
-                        // - If value differs and is non-blank → put the value (set)
-                        // - If value is blank but original was non-blank → put null (clear)
-                        // - If value unchanged → skip (don't touch)
-                        val orig = bd
-                        val body = mutableMapOf<String, Any?>()
-                        fieldValues.forEach { (key, value) ->
-                            val originalValue = when (key) {
-                                "title" -> orig.book?.title ?: ""
-                                "author" -> orig.book?.author ?: ""
-                                "language" -> orig.book?.language ?: ""
-                                "country" -> orig.bible?.country ?: ""
-                                "epoch" -> orig.bible?.epoch ?: ""
-                                "render_style" -> orig.bible?.render_rules?.style ?: ""
-                                "lighting_default" -> orig.bible?.render_rules?.lighting_default ?: ""
-                                "narration_voice" -> orig.book?.defaults?.narration_voice ?: ""
-                                else -> null
-                            }
-                            if (originalValue != null && value != originalValue) {
-                                if (value.isNotBlank()) {
-                                    body[key] = value
-                                } else {
-                                    body[key] = null  // explicitly clear the field
-                                }
-                            }
-                        }
-
-                        if (body.isEmpty()) {
-                            // Nothing actually changed — skip the save
-                            setSaveLoading(false)
-                            return@launch
-                        }
-
-                        viewModel.repository.patchBookMetadata(bookId, body)
-
-                        // Thin-client: re-fetch canonical book data instead of
-                        // reconstructing it locally (server is the source of truth).
-                        // A refresh failure must not be reported as a save failure.
-                        bookData = runCatching { viewModel.repository.getBook(bookId) }.getOrNull()
-                        viewModel.markUnsavedChanges()
-                        setSaveLoading(false)
-                        errorText?.visibility = View.GONE
-                    } catch (e: Exception) {
-                        Log.e("EditFragment", "global save failed", e)
-                        showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
-                    }
-                }
-                return
-            }
-
-            // Locations tab (8) — save per-location fields via dedicated PATCH
-            if (selectedTab == LOCATIONS_TAB) {
-                setSaveLoading(true)
-                lifecycleScope.launch {
-                    try {
-                        // Group loc.* keys from the shared fieldValues map
-                        val byLoc = mutableMapOf<String, MutableMap<String, Any?>>()
-                        fieldValues.forEach { (key, value) ->
-                            if (key.startsWith("loc.")) {
-                                val rest = key.removePrefix("loc.")
-                                val dot = rest.indexOf('.')
-                                if (dot > 0) {
-                                    val locId = rest.substring(0, dot)
-                                    val fieldKey = rest.substring(dot + 1)
-                                    byLoc.getOrPut(locId) { mutableMapOf() }[fieldKey] = value
-                                }
-                            }
-                        }
-
-                        if (byLoc.isEmpty()) {
-                            setSaveLoading(false)
-                            return@launch
-                        }
-
-                        val existingLocs = (bd.locations ?: emptyMap()).keys + (bd.bible?.locations ?: emptyMap()).keys
-                        byLoc.forEach { (locId, fields) ->
-                            // Skip entities deleted since the editor rendered
-                            // (stale fieldValues must not PATCH a 404).
-                            if (locId !in existingLocs) return@forEach
-                            viewModel.repository.patchLocation(bookId, locId, fields)
-                        }
-
-                        // Thin-client: re-fetch canonical book data instead of
-                        // reconstructing it locally (server is the source of truth).
-                        // A refresh failure must not be reported as a save failure.
-                        bookData = runCatching { viewModel.repository.getBook(bookId) }.getOrNull()
-                        viewModel.markUnsavedChanges()
-                        setSaveLoading(false)
-                        errorText?.visibility = View.GONE
-                    } catch (e: Exception) {
-                        Log.e("EditFragment", "locations save failed", e)
-                        showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
-                    }
-                }
-                return
-            }
-
-            // Heroes tab — the hero card saves itself (one PATCH per hero with
-            // if_rev, HeroCardController.save); the editor button has nothing to send.
-            if (selectedTab == HEROES_TAB) {
-                setSaveLoading(false)
-                return
-            }
-
-            val ch = chapters.getOrNull(currentChIndex) ?: run {
-                showSaveError("No chapter data")
-                return
-            }
-            val sc = currentScene() ?: run {
-                showSaveError("No scene data")
-                return
-            }
-            val chapterId = ch.chapter_id ?: run {
-                showSaveError("No chapter ID")
-                return
-            }
-            val sceneId = sc.scene_id ?: run {
-                showSaveError("No scene ID")
-                return
-            }
-
-            val pos = SharedPositionManager.current.value
-            val saveTab = when (selectedTab) {
-                CHAPTER_TAB -> SceneSave.Tab.CHAPTER
-                SCENE_TAB -> SceneSave.Tab.SCENE
-                AUDIO_TAB -> SceneSave.Tab.AUDIO
-                else -> SceneSave.Tab.UNIT
-            }
-            // Only the changed fields of the active tab; unit_id — on the Unit tab
-            // only (it routes ALL fields to the unit). Nothing changed → no request.
-            val base = fieldBase
-            val sent = SceneSave.changedValues(saveTab, fieldValues, base)
-            val patchBody = SceneSave.buildBody(saveTab, fieldValues, base, sc.units?.getOrNull(pos.unitIndex)?.id)
-
-            setSaveLoading(true)
-
-            lifecycleScope.launch {
-                try {
-                    if (patchBody != null) {
-                        viewModel.repository.patchScene(bookId, chapterId, sceneId, patchBody)
-                        base.putAll(sent)
-                    }
-
-                    // The one-off look patch is SCENE-level data (VBOOK_FORMAT_V4.md §4a.4):
-                    // look_patch.<hero>.<field> goes out in its own PATCH WITHOUT unit_id
-                    // (with unit_id the server routes ALL fields to the unit).
-                    // passport.* of a scene is gone (400 legacy_field).
-                    val passportFields = buildLookPatchFields(sc)
-                    if (passportFields.isNotEmpty()) {
-                        viewModel.repository.patchScene(bookId, chapterId, sceneId, mapOf("fields" to passportFields))
-                    }
-
-                    // Thin-client: re-fetch canonical book data instead of
-                    // reconstructing it locally (server is the source of truth).
-                    // A refresh failure must not be reported as a save failure.
-                    bookData = runCatching { viewModel.repository.getBook(bookId) }.getOrNull()
-                    chapters = bookData?.chapters ?: emptyList()
-                    viewModel.markUnsavedChanges()
-                    setSaveLoading(false)
-                    errorText?.visibility = View.GONE
-                } catch (e: Exception) {
-                    Log.e("EditFragment", "save failed", e)
-                    showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("EditFragment", "saveToBackend exception", e)
-            showSaveError("${e::class.simpleName}: ${e.message ?: "unknown"}")
+    /** «Сохранить» — the whole draft of the book; a failed check opens its first field. */
+    private fun saveDraft() {
+        if (store.count == 0) return
+        binding?.errorText?.visibility = View.GONE
+        lifecycleScope.launch {
+            val writes = editor.saver.writes
+            val report = editor.saver.save()
+            if (editor.saver.writes != writes) viewModel.markUnsavedChanges()
+            report.issues.firstOrNull()?.let { openPlace(it.key, it.field) }
         }
     }
 
-    /**
-     * Toggle the save button between loading/saving and idle states.
-     * @param busy true when an operation is in progress, false when idle
-     * @param isSaving true if the operation is saving, false if it's loading
-     */
-    private fun setSaveLoading(busy: Boolean, isSaving: Boolean = true) {
-        binding?.saveButton?.apply {
-            text = when {
-                busy && isSaving -> getString(R.string.edit_saving)
-                busy && !isSaving -> getString(R.string.edit_loading)
-                else -> getString(R.string.edit_save)
-            }
-            isEnabled = !busy
-            alpha = if (busy) 0.5f else 1.0f
-        }
-    }
-
-    private fun showSaveError(message: String) {
-        binding?.saveButton?.apply {
-            text = getString(R.string.edit_save)
-            isEnabled = true
-            alpha = 1.0f
-        }
+    private fun showError(message: String) {
         binding?.errorText?.apply {
             text = message
             visibility = View.VISIBLE
@@ -3129,8 +2621,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     override fun onDestroyView() {
-        heroCard?.dismiss()
-        heroCard = null
+        // The card comes back with the screen: openHeroId is cleared only by the person.
+        heroCard.also { heroCard = null }?.dismiss()
+        // Nobody follows the book from here on: «Сохранить» reads it again first.
+        store.markBookStale()
         stopPlayback()
         playbackJob?.cancel()
         mediaPlayer?.release()

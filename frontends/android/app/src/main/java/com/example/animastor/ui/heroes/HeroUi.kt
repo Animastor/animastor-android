@@ -103,7 +103,9 @@ internal fun field(
     multiline: Boolean = false,
     hintText: String? = null,
     enabled: Boolean = true,
-    onChange: (String) -> Unit,
+    /** A field that follows its own source (the editor draft): [value] and [onChange] are not used then. */
+    bind: (TextInputEditText.() -> Unit)? = null,
+    onChange: (String) -> Unit = {},
 ): View {
     val til = TextInputLayout(ctx).apply {
         hint = labelText
@@ -113,7 +115,7 @@ internal fun field(
         isEnabled = enabled
     }
     val et = TextInputEditText(ctx).apply {
-        setText(value)
+        if (bind == null) setText(value)
         textSize = 14f
         if (multiline) {
             minLines = 2
@@ -122,7 +124,7 @@ internal fun field(
             isSingleLine = true
         }
         setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
-        addTextChangedListener(object : TextWatcher {
+        if (bind != null) bind() else addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) { onChange(s?.toString() ?: "") }

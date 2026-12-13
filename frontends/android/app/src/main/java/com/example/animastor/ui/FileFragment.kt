@@ -14,6 +14,7 @@ import com.example.animastor.R
 import com.example.animastor.databinding.FragmentFileBinding
 import com.example.animastor.repository.MyBookAction
 import com.example.animastor.repository.MyBooksModel
+import com.example.animastor.ui.editor.EditorViewModel
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ class FileFragment : Fragment(R.layout.fragment_file) {
     private val viewModel: GenerateViewModel by activityViewModels {
         GenerateViewModel.factory
     }
+    private val editor: EditorViewModel by activityViewModels { EditorViewModel.factory(requireContext()) }
     // Guard against re-entrant navigation after import
     private var hasSwitchedToPlay = false
     private var pendingExportBuildId: String? = null
@@ -88,8 +90,11 @@ class FileFragment : Fragment(R.layout.fragment_file) {
                 tempFile.outputStream().use { output -> input.copyTo(output) }
             }
 
-            hasSwitchedToPlay = false
-            viewModel.importBookFromFile(tempFile)
+            val vm = viewModel
+            editor.leaveBookThen {
+                hasSwitchedToPlay = false
+                vm.importBookFromFile(tempFile)
+            }
         }.onFailure {
             Toast.makeText(requireContext(), "${getString(R.string.upload_failed)}: ${it.message}", Toast.LENGTH_SHORT).show()
         }
@@ -104,9 +109,12 @@ class FileFragment : Fragment(R.layout.fragment_file) {
 
     /** «Создать» (and «Создать книгу» of an empty «Мои книги»): a blank book → the editor. */
     fun startCreateBook() {
-        hasSwitchedToPlay = false
-        viewModel.closeBook()
-        viewModel.createBlankBook()
+        val vm = viewModel
+        editor.leaveBookThen {
+            hasSwitchedToPlay = false
+            vm.closeBook()
+            vm.createBlankBook()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

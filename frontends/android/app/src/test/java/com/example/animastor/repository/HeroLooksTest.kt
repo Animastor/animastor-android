@@ -13,7 +13,7 @@ import org.junit.Test
 /**
  * Looks — passport overrides (VBOOK_FORMAT_V4.md §4a). resolveLook is the
  * client copy of vbook-runtime resolveHeroLook. One to one with web
- * features/heroes/heroLooks.test.ts and sceneBook.test.tsx (lookPatchFields).
+ * features/heroes/heroLooks.test.ts.
  */
 class HeroLooksTest {
     private val ch1 get() = chapters[0]
@@ -130,25 +130,6 @@ class HeroLooksTest {
     }
 
     // ── item 13: scene tab — look_patch only, never passport.* ──
-
-    @Test fun `lookPatchFields - only changed fields as look_patch dot hero dot field, never passport`() {
-        val existing = mapOf<String, LookPatch?>("yura" to LookPatch(clothes = "coat"))
-        val fields = SceneLooks.lookPatchFields(listOf(SceneLooks.LookPatchBlock("yura", mapOf("clothes" to "no hat"))), existing)
-        assertEquals(mapOf("look_patch.yura.clothes" to "no hat"), fields)
-        assertFalse(fields.keys.any { it.startsWith("passport.") })
-    }
-
-    @Test fun `lookPatchFields - a removed block clears its stored fields with empty strings`() {
-        assertEquals(mapOf("look_patch.anna.appearance" to ""),
-            SceneLooks.lookPatchFields(listOf(SceneLooks.LookPatchBlock("", emptyMap())), mapOf("anna" to LookPatch(appearance = "pale"))))
-    }
-
-    @Test fun `lookPatchFields - a new hero block sends non-empty fields, an empty block nothing`() {
-        assertEquals(mapOf("look_patch.anna.appearance" to "wet hair"),
-            SceneLooks.lookPatchFields(listOf(SceneLooks.LookPatchBlock("anna", mapOf("appearance" to " wet hair ")), SceneLooks.LookPatchBlock("yura", mapOf("clothes" to " "))), null))
-        assertEquals("a, b", SceneLooks.lookPatchText(listOf("a", "b")))
-        assertEquals("", SceneLooks.lookPatchText(null))
-    }
 
     @Test fun `scene model carries looks and look_patch and no passport field any more`() {
         val fields = Scene::class.java.declaredFields.map { it.name }

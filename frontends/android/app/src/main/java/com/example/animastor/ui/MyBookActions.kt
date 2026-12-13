@@ -9,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.animastor.R
 import com.example.animastor.databinding.DialogDeleteVbookBinding
 import com.example.animastor.repository.MyBookAction
+import com.example.animastor.ui.editor.EditorViewModel
 import kotlinx.coroutines.launch
 
 /**
@@ -59,9 +60,12 @@ object MyBookActions {
     private fun run(activity: FragmentActivity, bookId: String, action: MyBookAction, onDone: () -> Unit) {
         val vm = ViewModelProvider(activity, GenerateViewModel.factory)[GenerateViewModel::class.java]
         val playback = ViewModelProvider(activity, PlaybackViewModel.factory)[PlaybackViewModel::class.java]
+        val editor = ViewModelProvider(activity, EditorViewModel.factory(activity))[EditorViewModel::class.java]
         activity.lifecycleScope.launch {
+            val isOpen = vm.bookId == bookId
+            // Unsaved edits of the open book: «Сохранить / Не сохранять / Отмена» (EDITOR_LAYOUT_V2.md §6.5).
+            if (action == MyBookAction.DELETE_BOOK && isOpen && !editor.confirmLeaveBook()) return@launch
             runCatching {
-                val isOpen = vm.bookId == bookId
                 when (action) {
                     MyBookAction.DELETE_CONTENT -> {
                         vm.repository.clearBookCache(bookId)
@@ -74,6 +78,7 @@ object MyBookActions {
                     }
                     MyBookAction.DELETE_BOOK -> {
                         vm.repository.deleteBook(bookId)
+                        editor.store.forget(bookId)
                         if (isOpen) {
                             vm.repository.clearCache()
                             clearLocalMediaFiles(activity)

@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
 import com.example.animastor.repository.BehaviourGlobals
 import com.example.animastor.repository.Hero
+import com.example.animastor.repository.HeroDraft
 import com.example.animastor.repository.HeroIssue
 import com.example.animastor.repository.HeroLook
 import com.example.animastor.repository.HeroModel
@@ -29,6 +30,19 @@ import com.example.animastor.repository.VoiceCandidate
 import com.example.animastor.repository.refFileName
 import com.example.animastor.repository.toLookChapter
 import com.example.animastor.repository.toLookScene
+import com.example.animastor.ui.editor.ConflictNote
+import com.example.animastor.ui.editor.DraftFields
+import com.example.animastor.ui.editor.DraftStatusView
+import com.example.animastor.ui.editor.DraftStore
+import com.example.animastor.ui.editor.EditorViewModel
+import com.example.animastor.ui.editor.OpenPlace
+import com.example.animastor.ui.editor.Targets
+import com.example.animastor.ui.editor.bindDraft
+import com.example.animastor.ui.editor.bindSave
+import com.example.animastor.ui.editor.focusPlace
+import com.example.animastor.ui.editor.keepFocus
+import com.example.animastor.ui.editor.saveResultPanel
+import com.example.animastor.ui.editor.whileAttached
 import com.example.animastor.util.MediaDecoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +62,8 @@ import java.io.File
 //   identity (name, role, aliases, notes) · appearance · looks · voice
 //   (timbre, manner, reference + candidates) · habits (profile + rules)
 //   · reference images · delete.
-// Text fields edit a draft saved with ONE PATCH (only changed fields + if_rev).
+// Text fields edit the one draft of the editor (EDITOR_LAYOUT_V2.md §6): the
+// card has no save of its own, its «Сохранить» is the editor's (решение П3).
 // Rule switches, pins, uploads, looks are immediate actions. The only
 // generation commands are «Create candidates» and «Upload your own», and
 // their client_action is built inside the click listener.
@@ -57,6 +72,11 @@ class HeroCardDialog(
     private val ctx: Context,
     private val scope: CoroutineScope,
     private val controller: HeroCardController,
+    private val editor: EditorViewModel,
+    /** «Сохранить» of the editor. */
+    private val onSave: () -> Unit,
+    /** A field of the «Не сохранено» list. */
+    private val onOpenPlace: OpenPlace,
     private val data: () -> Data,
     private val onNavigate: (chapterId: String, sceneId: String?) -> Unit,
     /** Ask the host fragment for a file; the callback gets (uri, name, mime) or nothing. */
@@ -76,7 +96,10 @@ class HeroCardDialog(
     private val content = column(ctx)
     private val messages = column(ctx)
     private val voiceBox = column(ctx)
-    private val saveButton = button(ctx, ctx.heroStr("hero_save"), outlined = false) { save() }
+    private val target = Targets.hero(controller.hero.id)
+    /** What [render] has drawn of the draft besides the texts: the open blocks. */
+    private var drawnBlocks: Any? = null
+    private var drawnTimbreDirty = false
     private var pollJob: Job? = null
     private var imagePollJob: Job? = null
     private var player: MediaPlayer? = null
@@ -96,10 +119,15 @@ class HeroCardDialog(
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val root = column(ctx).apply { setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8)) }
         val bar = row(ctx)
-        bar.addView(textButton(ctx, "‹ " + ctx.heroStr("hero_back")) { requestClose() })
-        bar.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        bar.addView(saveButton)
+        bar.addView(textButton(ctx, "‹ " + ctx.heroStr("hero_back")) { dismiss() })
+        bar.addView(DraftStatusView(ctx, editor, onOpenPlace).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = android.view.Gravity.CENTER
+        })
+        bar.addView(button(ctx, ctx.heroStr("edit_save"), outlined = false) {}.apply { bindSave(editor, onSave) })
         root.addView(bar)
+        root.addView(saveResultPanel(ctx, editor, onOpenPlace))
+        root.addView(ConflictNote(ctx, editor, target))
         root.addView(ScrollView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             addView(column(ctx).apply { addView(messages); addView(content) })
@@ -107,10 +135,11 @@ class HeroCardDialog(
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { requestClose(); true } else false
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { dismiss(); true } else false
         }
         dialog.setOnDismissListener { stopPolling(); releasePlayer(); onClosed() }
         render()
+        root.whileAttached { editor.store.state.collect { followDraft() } }
         dialog.show()
         // Opening the card only READS the candidate list (HERO_CARD.md §6).
         scope.launch {
@@ -121,7 +150,10 @@ class HeroCardDialog(
 
     fun dismiss() { if (dialog.isShowing) dialog.dismiss() }
 
-    /** Fresh GET /book data arrived: the hero is re-read (the draft stays while edited). */
+    /** Bring a draft field of this hero on screen. */
+    fun focusField(field: String) { focusPlace(content, DraftStore.placeOf(target, field)) }
+
+    /** Fresh GET /book data arrived: the hero is re-read (the draft is not here). */
     fun refresh(fresh: Hero?) {
         if (fresh == null) { dismiss(); return }
         val revChanged = fresh.rev != controller.hero.rev
@@ -135,11 +167,38 @@ class HeroCardDialog(
 
     // ── Rendering ────────────────────────────────────────────────────────
 
-    private fun render() {
+    /** The hero as the form shows it: the server fields with the edits on top. */
+    private fun draft(): HeroDraft = DraftFields.fieldsToHero(editor.store.formOf(target, DraftFields.heroToFields(controller.hero)))
+
+    private fun timbreDirty(d: HeroDraft): Boolean = d.timbre != (controller.hero.voice?.timbre ?: "")
+
+    /** The texts follow the draft by themselves; the messages and the blocks are redrawn here (the focus stays). */
+    private fun followDraft() {
+        val d = draft()
+        if (d.hasPassport to d.hasVoice != drawnBlocks) { render(); return }
+        renderMessages()
+        if (timbreDirty(d) != drawnTimbreDirty) renderVoice()
+    }
+
+    /** An input of one field of the hero, with its conflict note. */
+    private fun draftField(labelKey: String, name: String, multiline: Boolean = false, hintKey: String? = null): View = column(ctx).apply {
+        addView(field(ctx, ctx.heroStr(labelKey), "", multiline, hintKey?.let { ctx.heroStr(it) }, bind = { bindDraft(editor.store, target, name) }))
+        addView(ConflictNote(ctx, editor, target, name))
+    }
+
+    /** «Добавить / Убрать блок» — a flag of the draft. */
+    private fun blockToggle(name: String, on: Boolean, addKey: String): View =
+        textButton(ctx, ctx.heroStr(if (on) "hero_block_remove" else addKey), danger = on) { editor.store.setField(target, name, DraftFields.flag(!on)) }
+            .apply { tag = DraftStore.placeOf(target, name) }
+
+    private fun render() = keepFocus(content) { build() }
+
+    private fun build() {
         content.removeAllViews()
         renderMessages()
         val hero = controller.hero
-        val d = controller.draft
+        val d = draft()
+        drawnBlocks = d.hasPassport to d.hasVoice
         val narrator = HeroModel.isNarrator(hero)
         val kind = HeroModel.heroKind(hero)
 
@@ -151,22 +210,21 @@ class HeroCardDialog(
         if (d.role.isNotBlank() && !narrator) chips.addView(chip(ctx, d.role.trim()))
         chips.addView(chip(ctx, hero.id))
         content.addView(chips)
-        content.addView(field(ctx, ctx.heroStr("hero_field_name"), d.name) { v -> setDraft { it.copy(name = v) } })
+        content.addView(draftField("hero_field_name", "name"))
         if (!narrator) {
-            content.addView(field(ctx, ctx.heroStr("hero_field_role"), d.role) { v -> setDraft { it.copy(role = v) } })
-            content.addView(field(ctx, ctx.heroStr("hero_field_aliases"), d.aliases, multiline = true, hintText = ctx.heroStr("hero_field_aliases_hint")) { v -> setDraft { it.copy(aliases = v) } })
+            content.addView(draftField("hero_field_role", "role"))
+            content.addView(draftField("hero_field_aliases", "aliases", multiline = true, hintKey = "hero_field_aliases_hint"))
         }
-        content.addView(field(ctx, ctx.heroStr("hero_field_notes"), d.notes, multiline = true, hintText = ctx.heroStr("hero_field_notes_hint")) { v -> setDraft { it.copy(notes = v) } })
+        content.addView(draftField("hero_field_notes", "notes", multiline = true, hintKey = "hero_field_notes_hint"))
 
         // Appearance
         if (!narrator) {
-            val toggle = if (d.hasPassport) textButton(ctx, ctx.heroStr("hero_block_remove"), danger = true) { setDraft(true) { it.copy(hasPassport = false) } }
-            else textButton(ctx, ctx.heroStr("hero_passport_add")) { setDraft(true) { it.copy(hasPassport = true) } }
+            val toggle = blockToggle("hasPassport", d.hasPassport, "hero_passport_add")
             val (sec, body) = section(ctx, ctx.heroStr("hero_section_passport"), toggle)
             if (d.hasPassport) {
-                body.addView(field(ctx, ctx.heroStr("field_appearance"), d.appearance, multiline = true) { v -> setDraft { it.copy(appearance = v) } })
-                body.addView(field(ctx, ctx.heroStr("field_clothes"), d.clothes, multiline = true) { v -> setDraft { it.copy(clothes = v) } })
-                body.addView(field(ctx, ctx.heroStr("field_video_tokens"), d.videoTokens, hintText = ctx.heroStr("hero_field_tokens_hint")) { v -> setDraft { it.copy(videoTokens = v) } })
+                body.addView(draftField("field_appearance", "appearance", multiline = true))
+                body.addView(draftField("field_clothes", "clothes", multiline = true))
+                body.addView(draftField("field_video_tokens", "videoTokens", hintKey = "hero_field_tokens_hint"))
             } else body.addView(hint(ctx, ctx.heroStr("hero_passport_empty")))
             content.addView(sec)
         }
@@ -175,15 +233,14 @@ class HeroCardDialog(
         if (!narrator && hero.passport != null) content.addView(looksSection(hero))
 
         // Voice
-        val voiceToggle = if (narrator) null else if (d.hasVoice) textButton(ctx, ctx.heroStr("hero_block_remove"), danger = true) { setDraft(true) { it.copy(hasVoice = false) } }
-        else textButton(ctx, ctx.heroStr("hero_voice_add")) { setDraft(true) { it.copy(hasVoice = true) } }
+        val voiceToggle = if (narrator) null else blockToggle("hasVoice", d.hasVoice, "hero_voice_add")
         val (vsec, vbody) = section(ctx, ctx.heroStr("hero_section_voice"), voiceToggle)
         if (d.hasVoice) {
-            vbody.addView(field(ctx, ctx.heroStr("hero_field_timbre"), d.timbre, multiline = true, hintText = ctx.heroStr("hero_field_timbre_hint")) { v -> setDraft { it.copy(timbre = v) }; renderVoice() })
+            vbody.addView(draftField("hero_field_timbre", "timbre", multiline = true, hintKey = "hero_field_timbre_hint"))
             val mannerHint = if (HeroModel.referenceStatus(hero.voice) == HeroModel.ReferenceStatus.PINNED) "hero_field_manner_pinned_hint" else "hero_field_manner_hint"
-            vbody.addView(field(ctx, ctx.heroStr("hero_field_manner"), d.manner, multiline = true, hintText = ctx.heroStr(mannerHint)) { v -> setDraft { it.copy(manner = v) } })
+            vbody.addView(draftField("hero_field_manner", "manner", multiline = true, hintKey = mannerHint))
             vbody.addView(textButton(ctx, ctx.heroStr("hero_voice_instruct_preview")) { showInstruct = !showInstruct; render() })
-            if (showInstruct) vbody.addView(hint(ctx, HeroModel.voiceInstruct(com.example.animastor.repository.HeroVoice(timbre = controller.draft.timbre, manner = controller.draft.manner)).ifEmpty { "—" }))
+            if (showInstruct) vbody.addView(hint(ctx, HeroModel.voiceInstruct(com.example.animastor.repository.HeroVoice(timbre = d.timbre, manner = d.manner)).ifEmpty { "—" }))
             if (hero.voice != null) vbody.addView(voiceBox.also { (it.parent as? ViewGroup)?.removeView(it) })
             else vbody.addView(hint(ctx, ctx.heroStr("hero_ref_save_first")))
         } else vbody.addView(hint(ctx, ctx.heroStr("hero_voice_empty")))
@@ -191,7 +248,7 @@ class HeroCardDialog(
         renderVoice()
 
         // Habits
-        if (!narrator) content.addView(habitsSection(hero, d))
+        if (!narrator) content.addView(habitsSection(hero))
 
         // Reference images
         if (!narrator) content.addView(imagesSection(hero))
@@ -200,28 +257,12 @@ class HeroCardDialog(
         if (!narrator) content.addView(button(ctx, ctx.heroStr("hero_delete")) { confirmDelete(title) }.apply {
             setTextColor(com.google.android.material.color.MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorError, 0xFFB00020.toInt()))
         })
-        updateSave()
-    }
-
-    /** Typing updates only the draft, the save button and the messages (no rebuild — the focus stays). */
-    private fun setDraft(rebuild: Boolean = false, f: (com.example.animastor.repository.HeroDraft) -> com.example.animastor.repository.HeroDraft) {
-        controller.draft = f(controller.draft)
-        if (rebuild) render() else { updateSave(); renderMessages() }
-    }
-
-    private fun updateSave() {
-        saveButton.isEnabled = !controller.busy && controller.dirty && controller.draftErrors.isEmpty()
-        saveButton.text = when {
-            controller.busy && controller.dirty -> ctx.heroStr("hero_saving")
-            controller.dirty -> ctx.heroStr("hero_save") + " *"
-            else -> ctx.heroStr("hero_save")
-        }
     }
 
     private fun renderMessages() {
         messages.removeAllViews()
         controller.error?.let { messages.addView(banner(ctx, ctx.uiText(it), "error")) }
-        controller.draftErrors.forEach { messages.addView(banner(ctx, ctx.heroStr(it, HeroModel.VIDEO_TOKENS_MAX, HeroModel.ALIASES_MAX), "error")) }
+        if (editor.store.countTargets { it == target } > 0) HeroModel.validateDraft(controller.hero, draft()).forEach { messages.addView(banner(ctx, ctx.heroStr(it, HeroModel.VIDEO_TOKENS_MAX, HeroModel.ALIASES_MAX), "error")) }
         val issues = data().issues
         HeroModel.heroWarnings(issues, controller.hero.id).forEach { messages.addView(banner(ctx, it.message ?: it.code, "warn")) }
         HeroModel.duplicateWarnings(issues, controller.hero.id).forEach { dup ->
@@ -238,7 +279,7 @@ class HeroCardDialog(
         voiceBox.removeAllViews()
         val hero = controller.hero
         if (hero.voice == null) return
-        val timbreDirty = controller.draft.timbre != (hero.voice.timbre ?: "")
+        val timbreDirty = timbreDirty(draft()).also { drawnTimbreDirty = it }
         val vb = HeroCardLogic.voiceBlock(hero, controller.candidates, controller.pending, controller.listOutdated, controller.busy, timbreDirty, controller.listOverride,
             controller.listOrigin, controller.listVerdict, controller.listBroken, controller.listPassportChanged)
         val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(4)) }
@@ -724,11 +765,11 @@ class HeroCardDialog(
 
     // ── Habits ───────────────────────────────────────────────────────────
 
-    private fun habitsSection(hero: Hero, d: com.example.animastor.repository.HeroDraft): View {
+    private fun habitsSection(hero: Hero): View {
         val (sec, body) = section(ctx, ctx.heroStr("hero_section_behaviour"))
-        body.addView(field(ctx, ctx.heroStr("field_baseline"), d.baseline, multiline = true) { v -> setDraft { it.copy(baseline = v) } })
-        body.addView(field(ctx, ctx.heroStr("field_quirks"), d.quirks, multiline = true) { v -> setDraft { it.copy(quirks = v) } })
-        body.addView(field(ctx, ctx.heroStr("field_reactions"), d.reactions, multiline = true) { v -> setDraft { it.copy(reactions = v) } })
+        body.addView(draftField("field_baseline", "baseline", multiline = true))
+        body.addView(draftField("field_quirks", "quirks", multiline = true))
+        body.addView(draftField("field_reactions", "reactions", multiline = true))
         val head = row(ctx)
         head.addView(label(ctx, ctx.heroStr("hero_rules_title"), 14f, bold = true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
         head.addView(textButton(ctx, ctx.heroStr("hero_rule_add")) { ruleDialog(hero) })
@@ -811,28 +852,18 @@ class HeroCardDialog(
     private fun launchAction(block: suspend () -> Boolean) {
         if (controller.busy) return // a double tap must not send the command twice
         scope.launch {
-            updateSave(); renderVoice()
+            renderVoice()
             block()
             render()
             maybePoll()
         }
     }
 
-    private fun save() = launchAction { controller.save() }
-
-    private fun requestClose() {
-        if (!controller.dirty) { dismiss(); return }
-        AlertDialog.Builder(ctx)
-            .setTitle(ctx.heroStr("hero_unsaved_title"))
-            .setMessage(ctx.heroStr("hero_unsaved_desc"))
-            .setNegativeButton(ctx.heroStr("hero_unsaved_discard")) { _, _ -> dismiss() }
-            .setPositiveButton(ctx.heroStr("hero_unsaved_stay"), null)
-            .show()
-    }
-
     private fun confirmDelete(title: String) {
-        confirm(ctx.heroStr("hero_delete_title"), ctx.heroStr("hero_delete_confirm", title)) {
-            scope.launch { if (controller.deleteHero()) dismiss() else renderMessages() }
+        val unsaved = editor.store.countTargets { it == target }
+        val lost = if (unsaved > 0) " " + ctx.heroStr("draft_delete_warning", unsaved) else ""
+        confirm(ctx.heroStr("hero_delete_title"), ctx.heroStr("hero_delete_confirm", title) + lost) {
+            scope.launch { if (controller.deleteHero { editor.store.dropTargets { it == target } }) dismiss() else renderMessages() }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example.animastor.repository
 
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.http.*
 
@@ -111,11 +112,12 @@ interface BackendApi {
 
     // ── VBook 5 pages and cover (VBOOK_V5_API.md §3) ──
 
+    /** Raw body: `audio: null` / `hold_seconds: null` mean «clear», the app-wide Gson drops nulls (ui/editor/BackendDraftApi). */
     @PATCH("/api/v1/book/{bookId}/pages/{pageId}")
     suspend fun patchPage(
         @Path("bookId") bookId: String,
         @Path("pageId") pageId: String,
-        @Body body: Map<String, @JvmSuppressWildcards Any?>
+        @Body body: RequestBody
     ): PatchPageResponse
 
     @POST("/api/v1/book/{bookId}/cover")
@@ -141,10 +143,11 @@ interface BackendApi {
         @Body bookData: BookData
     )
 
+    /** Raw body: null clears a field, the app-wide Gson drops nulls (ui/editor/BackendDraftApi). */
     @PATCH("/api/v1/book/{bookId}/metadata")
     suspend fun patchBookMetadata(
         @Path("bookId") bookId: String,
-        @Body request: Map<String, @JvmSuppressWildcards Any?>
+        @Body request: RequestBody
     ): GenericResponse
 
     @PATCH("/api/v1/book/{bookId}/scene/{chapterId}/{sceneId}")

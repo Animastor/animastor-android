@@ -96,37 +96,35 @@ class HeroCardControllerTest {
         assertFalse(poll.contains("design(") || poll.contains("upload(") || poll.contains("act {"))
     }
 
-    @Test fun `save - one PATCH with only the changed fields and if_rev, then GET book is re-read`() = runBlocking {
-        answer(body = """{"rev":"r2","dirty_scenes":[{"chapter_id":"c1","scene_id":"s1","dirty_layers":["image","video"]}]}""")
-        val c = controller()
-        c.draft = c.draft.copy(manner = "Fast.")
-        assertTrue(c.save())
-        val r = server.takeRequest()
-        assertEquals("PATCH", r.method)
-        assertEquals(JsonParser.parseString("""{"fields":{"voice.manner":"Fast."},"if_rev":"0123456789abcdef"}"""), JsonParser.parseString(r.body.readUtf8()))
-        assertEquals(1, changed)
-        assertEquals(UiText.Key("hero_dirty_scenes", listOf(1, "image, video")), c.notice)
-    }
+    // The save of the hero fields is the editor's (DraftSaver): DraftTest covers the PATCH, the checks and rev_conflict.
 
-    @Test fun `nothing changed or an invalid draft - no request at all (item 9 passport null with looks)`() = runBlocking {
-        val c = controller()
-        assertFalse(c.save())
-        c.draft = c.draft.copy(hasPassport = false)
-        assertTrue(c.draftErrors.contains("hero_err_passport_has_looks"))
-        assertFalse(c.save())
-        assertEquals(0, server.requestCount)
-    }
-
-    @Test fun `item 7 - rev_conflict gets its own text, other errors show the server message`() = runBlocking {
-        answer(409, """{"error":"rev_conflict","message":"changed elsewhere"}""")
-        val c = controller()
-        c.draft = c.draft.copy(notes = "x")
-        assertFalse(c.save())
-        assertEquals(UiText.Key("hero_rev_conflict"), c.error)
+    @Test fun `errors - known codes get their own text, others show the server message`() {
+        assertEquals(UiText.Key("hero_rev_conflict"), HeroCardLogic.errorText(HeroApiError(409, "changed elsewhere", "rev_conflict", "rev_conflict", null)))
         assertEquals(UiText.Key("hero_err_passport_has_looks"),
             HeroCardLogic.errorText(HeroApiError(400, "passport: null with looks", "invalid_character", "invalid_character", null)))
         assertEquals(UiText.Raw("Name required"), HeroCardLogic.errorText(HeroApiError(400, "Name required", "name_required", "name_required", null)))
-        assertEquals(0, changed)
+    }
+
+    @Test fun `delete - the edits of the hero go before the book is read again`() = runBlocking {
+        answer()
+        val c = controller()
+        var changedAtDrop = -1
+        assertTrue(c.deleteHero { changedAtDrop = changed })
+        assertEquals("DELETE", server.takeRequest().method)
+        assertEquals(0, changedAtDrop); assertEquals(1, changed)
+        // Refused — the edits stay.
+        answer(500)
+        var dropped = false
+        assertFalse(c.deleteHero { dropped = true })
+        assertFalse(dropped)
+    }
+
+    @Test fun `the card has no draft and no save of its own - П3`() {
+        val dialog = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
+        assertTrue(dialog.contains("bindSave(editor, onSave)"))
+        assertTrue(dialog.contains("DraftStatusView("))
+        assertFalse(dialog.contains("patchHero"))
+        assertFalse(File("src/main/java/com/example/animastor/ui/heroes/HeroCardLogic.kt").readText().contains("patchHero("))
     }
 
     @Test fun `square face crop keeps the chin of a 3 to 4 portrait`() {
@@ -267,16 +265,6 @@ class HeroCardControllerTest {
         val r = HeroCardLogic.newRule(HeroFixtures.yura, listOf(HeroFixtures.yura), HeroFixtures.globals, "Looks away", listOf("sad"), "1,7")
         assertEquals(1.0, r.probability!!, 0.0); assertEquals("yura.looks_away", r.id); assertEquals(true, r.enabled)
         assertEquals(0.35, HeroCardLogic.newRule(HeroFixtures.yura, emptyList(), null, "x", listOf("sad"), "abc").probability!!, 0.0)
-    }
-
-    @Test fun `fresh data replaces the draft unless the user has pending edits`() {
-        val c = controller()
-        c.updateHero(HeroFixtures.yura.copy(notes = "server", rev = "r2"))
-        assertEquals("server", c.draft.notes)
-        c.draft = c.draft.copy(manner = "mine")
-        c.updateHero(HeroFixtures.yura.copy(notes = "server2", rev = "r3"))
-        assertEquals("mine", c.draft.manner)
-        assertEquals(HeroModel.draftFromHero(HeroFixtures.yura).name, c.draft.name)
     }
 
     // ── «Использовать всё равно», recognised text, choose hint (VOICE_REFERENCES.md §5.4; web HeroesPanel.test.tsx) ──

@@ -141,14 +141,6 @@ class Repository(
         return api.getPlaybackQueue(bookId)
     }
 
-    /** PATCH /book/:id/pages/:pageId {fields} — the page panel (§3). */
-    suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, @JvmSuppressWildcards Any?>): PatchPageResponse {
-        Log.d("Repo", "patchPage: $bookId/$pageId keys=${fields.keys}")
-        val res = api.patchPage(bookId, pageId, mapOf("fields" to fields))
-        notifyBookChanged(bookId)
-        return res
-    }
-
     /** POST /book/:id/cover {title, author?} — 409 cover_exists, 400 title_required. */
     suspend fun addCover(bookId: String, title: String, author: String?): AddCoverResponse {
         Log.d("Repo", "addCover: $bookId")
@@ -178,24 +170,6 @@ class Repository(
     suspend fun updateBook(bookId: String, bookData: BookData) {
         Log.d("Repo", "updateBook: $bookId")
         api.updateBook(bookId, bookData)
-        notifyBookChanged(bookId)
-    }
-
-    suspend fun patchBookMetadata(bookId: String, fields: Map<String, @JvmSuppressWildcards Any?>) {
-        Log.d("Repo", "patchBookMetadata: $bookId keys=${fields.keys}")
-        api.patchBookMetadata(bookId, fields)
-        notifyBookChanged(bookId)
-    }
-
-    suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, @JvmSuppressWildcards Any?>) {
-        Log.d("Repo", "patchScene: $bookId/$chapterId/$sceneId keys=${body.keys}")
-        api.patchScene(bookId, chapterId, sceneId, body)
-        notifyBookChanged(bookId)
-    }
-
-    suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, @JvmSuppressWildcards Any?>) {
-        Log.d("Repo", "patchLocation: $bookId/$locationId keys=${fields.keys}")
-        api.patchLocation(bookId, locationId, mapOf("fields" to fields))
         notifyBookChanged(bookId)
     }
 
