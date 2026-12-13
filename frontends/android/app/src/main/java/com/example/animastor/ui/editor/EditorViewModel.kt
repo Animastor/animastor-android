@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.animastor.network.ConnectivityObserver
 import com.example.animastor.network.RetrofitClient
 import com.example.animastor.repository.HeroRepository
+import com.example.animastor.repository.NetworkRecoverySignal
 import com.example.animastor.repository.ResourceInvalidations
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,8 +21,8 @@ import java.util.concurrent.Executors
 
 /**
  * The state of the editor that outlives its screens (EDITOR_LAYOUT_V2.md §6):
- * the one draft of the open book, the running save, the open tab, the open hero
- * card and the question before the book is left. Scoped to the activity, so a
+ * the one draft of the open book, the running save, the open full-screen views,
+ * the open row of the quick block and the question before the book is left. Scoped to the activity, so a
  * rotation or a window resize keeps all of it; the draft itself is also on disk
  * and comes back after the process was killed. The position on the tape lives
  * in SharedPositionManager. Web twins: draftWiring.ts, editorPlace.ts, leaveBook.ts.
@@ -29,17 +32,23 @@ class EditorViewModel(
     api: DraftApi,
     /** Tests only; the app uses [viewModelScope]. */
     testScope: CoroutineScope? = null,
+    /** The network is back: a save it has broken is repeated. */
+    network: NetworkRecoverySignal? = null,
 ) : ViewModel() {
     private val scope = testScope ?: viewModelScope
 
     val store = DraftStore(storage)
     val saver = DraftSaver(store, api, scope) { ResourceInvalidations.emitLocal(ResourceInvalidations.Keys.book(it)) }
 
-    /** Property tab of the editor; the default is the unit. */
     var tab = DEFAULT_TAB
-
-    /** The hero whose card is open; null — no card. */
     var openHeroId: String? = null
+
+    /** The full-screen views over the editor, the top one last (§8). */
+    var screens: List<BookScreen> = emptyList()
+
+    /** The open row of the quick block (a draft field) and «Ещё» of a page (§4). */
+    val quickField = MutableStateFlow<String?>(null)
+    val quickMore = MutableStateFlow(false)
 
     /** «Passport in this scene» blocks by scene target: their order and the hero id being typed. */
     val lookRows = mutableMapOf<String, List<LookRow>>()
@@ -54,12 +63,30 @@ class EditorViewModel(
         }
     }
 
+    private val recovery = network?.let { signal ->
+        scope.launch {
+            signal.restored.collect {
+                // The first seconds of a new network may still fail.
+                for (wait in listOf(0L, 2_000L, 5_000L)) {
+                    if (saver.report.value?.network != true) break
+                    delay(wait)
+                    if (saver.report.value?.network == true && store.count > 0) saver.start().await()
+                }
+            }
+        }
+    }
+
+    init { store.onFieldLeft = { saver.autosave() } }
+
     /** The draft follows the open book ("" — none). The same book — nothing happens. */
     fun openBook(bookId: String) {
         if (!store.activate(bookId)) return
         saver.dropReport()
         tab = DEFAULT_TAB
         openHeroId = null
+        screens = emptyList()
+        quickField.value = null
+        quickMore.value = false
         pendingPlace = null
         lookRows.clear()
     }
@@ -105,13 +132,12 @@ class EditorViewModel(
         }
     }
 
-    override fun onCleared() { invalidations.cancel() }
+    override fun onCleared() { invalidations.cancel(); recovery?.cancel() }
 
     data class PendingPlace(val key: String, val field: String)
 
     companion object {
         const val DEFAULT_TAB = 4
-
         /** One writer for the whole process: two view models never race on a file. */
         private val io = Executors.newSingleThreadExecutor { Thread(it, "editor-draft").apply { isDaemon = true } }
 
@@ -125,7 +151,8 @@ class EditorViewModel(
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                EditorViewModel(storageOf(context), BackendDraftApi(RetrofitClient.api, HeroRepository(RetrofitClient.heroApi))) as T
+                EditorViewModel(storageOf(context), BackendDraftApi(RetrofitClient.api, HeroRepository(RetrofitClient.heroApi)),
+                    network = ConnectivityObserver(context)) as T
         }
     }
 }

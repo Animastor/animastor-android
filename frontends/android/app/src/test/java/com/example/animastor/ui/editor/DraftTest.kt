@@ -77,7 +77,7 @@ class DraftTest {
         assertEquals(emptyList<Any>(), api.calls)
     }
 
-    @Test fun `checks come first - one bad field, nothing is sent at all`() {
+    @Test fun `a bad field is held back, the others go`() {
         store.promptLimit = 5
         store.setField(UNIT, "text", "Другой", "text 0")
         store.setField(UNIT, "video.action", "123456", "")
@@ -87,8 +87,8 @@ class DraftTest {
         val r = save()
         assertEquals(listOf("chapter:ch-0|title", "$UNIT|video.action", "page:pg-cover|hold", "hero:yura|videoTokens"), r.issues.map { "${it.key}|${it.field}" })
         assertEquals(UiText.Key("draft_prompt_too_long", listOf(6, 5)), r.issues[1].message)
-        assertEquals(emptyList<Any>(), api.calls)
-        assertEquals(5, store.count)
+        assertEquals(listOf(unit("text" to "Другой")), api.sent)
+        assertEquals(listOf(1, 1, 4), listOf(r.saved, r.total, store.count))
         assertEquals(r, saver.report.value)
     }
 
