@@ -91,7 +91,7 @@ class EditorScreenTest {
         assertTrue(src.substringAfter("fun onStop()").take(120).contains("editor.saver.start()"))
         assertTrue(src.substringAfter("fun leavePlace()").take(160).contains("editor.saver.autosave()"))
         for (f in listOf("fun onSheetClosed()", "fun onScreenClosed(")) assertTrue(f, src.substringAfter(f).take(260).contains("editor.saver.autosave()"))
-        for (f in listOf("fun goToTapeItem(", "fun openSheet(", "fun openScreen(", "fun onHiddenChanged(")) assertTrue(f, src.substringAfter(f).take(160).contains("leavePlace()"))
+        for (f in listOf("fun goToTapeItem(", "fun openFrame(", "fun openScreen(", "fun onHiddenChanged(")) assertTrue(f, src.substringAfter(f).take(160).contains("leavePlace()"))
         // Every read of the book goes through readBook → acceptBook, i.e. through the draft.
         assertEquals(1, Regex("repository\\.getBook\\(").findAll(src).count())
     }

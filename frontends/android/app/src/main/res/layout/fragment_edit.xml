@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The editor (EDITOR_LAYOUT_V2.md §2): the position with the state of the
      draft, the carousel, the chips of the frame, the track, the quick block; the buttons
-     over the bottom navigation. The rest opens in sheets and full screens. -->
+     over the bottom navigation. The rest opens in sheets and full screens.
+     One layout for both shapes of the window: EditFragment shows the side parts. -->
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -38,10 +39,28 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <androidx.core.widget.NestedScrollView
-            android:id="@+id/contentScroll"
+        <!-- A tablet in landscape (§7.3) has the buttons at the side and the
+             inspector; elsewhere both are gone and the column takes it all -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+        <ScrollView
+            android:id="@+id/sideRail"
+            android:layout_width="72dp"
+            android:layout_height="match_parent"
+            android:layout_marginTop="8dp"
+            android:fillViewport="true"
+            android:scrollbars="none"
+            android:visibility="gone" />
+
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/contentScroll"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
             android:scrollbars="vertical">
 
@@ -495,6 +514,14 @@
                     android:padding="8dp" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
+
+        <FrameLayout
+            android:id="@+id/inspectorFrame"
+            android:layout_width="420dp"
+            android:layout_height="match_parent"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
+        </LinearLayout>
 
         <!-- What was not saved and why (§6.4) -->
         <FrameLayout

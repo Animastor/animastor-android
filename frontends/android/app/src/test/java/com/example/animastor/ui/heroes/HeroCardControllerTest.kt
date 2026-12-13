@@ -131,6 +131,10 @@ class HeroCardControllerTest {
         assertEquals(Triple(0, 115, 768), HeroCardLogic.squareFaceCrop(768, 1024)) // the real portrait 12.12: chin at y ≈ 880
         assertEquals(Triple(128, 0, 768), HeroCardLogic.squareFaceCrop(1024, 768))
         assertEquals(Triple(0, 0, 512), HeroCardLogic.squareFaceCrop(512, 512))
+        assertEquals(listOf(0, 0, 768, 1024), HeroCardLogic.portraitCrop(768, 1024))
+        assertEquals(listOf(224, 0, 576, 768), HeroCardLogic.portraitCrop(1024, 768))
+        assertEquals(listOf(0, 100, 300, 400), HeroCardLogic.portraitCrop(300, 600))
+        assertEquals(listOf(0, 0, 1, 1), HeroCardLogic.portraitCrop(1, 1))
     }
 
     @Test fun `image candidates - another look drops the previous list, a failed read keeps polling state`() = runBlocking {

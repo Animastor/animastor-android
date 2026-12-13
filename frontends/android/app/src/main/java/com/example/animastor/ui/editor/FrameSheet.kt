@@ -35,7 +35,8 @@ class FrameSheet : BottomSheetDialogFragment() {
         fun fillSheet(place: EditorPlace, body: ViewGroup): Boolean
         fun sheetStatus(): View
         fun sheetMessages(): View
-        fun onSheetReady()
+        fun onSheetReady(place: EditorPlace)
+        /** The person closed it, or there is nothing to show in it any more. */
         fun onSheetClosed()
     }
 
@@ -86,7 +87,7 @@ class FrameSheet : BottomSheetDialogFragment() {
             skipCollapsed = true
             state = BottomSheetBehavior.STATE_EXPANDED
         }
-        host?.onSheetReady()
+        host?.onSheetReady(place)
     }
 
     /** Show the fresh book; a field being typed into is not touched. */
@@ -108,7 +109,8 @@ class FrameSheet : BottomSheetDialogFragment() {
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        host?.onSheetClosed()
+        // Also called when the screen is recreated: the sheet comes back then, as a sheet or as the inspector.
+        if (activity?.isChangingConfigurations != true) host?.onSheetClosed()
     }
 
     override fun onDestroyView() {
@@ -133,6 +135,13 @@ class FrameSheet : BottomSheetDialogFragment() {
             val tx = fm.beginTransaction()
             if (old != null) tx.remove(old)
             tx.add(FrameSheet().apply { arguments = bundleOf(PLACE to place.name) }, TAG).commitNow()
+        }
+
+        /** Take the sheet away without closing it for the person; its place, null — there was none. */
+        fun take(fm: FragmentManager): EditorPlace? {
+            val sheet = of(fm) ?: return null
+            if (!fm.isStateSaved) fm.beginTransaction().remove(sheet).commitNow()
+            return sheet.place
         }
     }
 }

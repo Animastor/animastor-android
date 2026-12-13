@@ -37,6 +37,7 @@ import com.example.animastor.ui.editor.EditorRail
 import com.example.animastor.ui.editor.EditorViewModel
 import com.example.animastor.ui.editor.FrameSheet
 import com.example.animastor.ui.editor.FullTextNotice
+import com.example.animastor.ui.editor.InspectorPanel
 import com.example.animastor.ui.editor.LazyRedraw
 import com.example.animastor.ui.editor.OpenScreen
 import com.example.animastor.ui.editor.QuickBlock
@@ -130,6 +131,8 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     /** The open full-screen views by their place in [EditorViewModel.screens], re-fed after every GET /book. */
     private val openScreens = linkedMapOf<BookScreen, OpenScreen>()
     private var rail: EditorRail? = null
+    /** The inspector of a tablet in landscape; null — the sheets (§7.3). */
+    private var inspector: InspectorPanel? = null
     private var redraw: LazyRedraw? = null
     /** Pictures already on screen: a step of the carousel shows the neighbour at once. */
     private val pictures = android.util.LruCache<String, Bitmap>(8)
@@ -240,10 +243,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
 
         b.draftStatus.addView(sheetStatus())
         b.saveResult.addView(sheetMessages())
-        rail = EditorRail(requireContext(), editor) { openButton(it) }.also { b.railFrame.addView(it) }
+        setUpShape(b)
         redraw = LazyRedraw(b.contentFrame) { rebuildContent() }
         b.editorRoot.followKeyboard { open ->
-            b.railFrame.isVisible = !open && bookData != null
+            b.railFrame.isVisible = !open && inspector == null && bookData != null
         }
         b.positionBar.root.setOnClickListener {
             (requireActivity() as? MainActivity)?.switchToNavigateTab()
@@ -286,7 +289,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             }.getOrNull()
             if (limit != null && limit > 0 && store.promptLimit == null) {
                 store.promptLimit = limit
-                if (bookData != null) redraw?.request()
+                if (bookData != null) { redraw?.request(); inspector?.refresh() }
             }
         }
     }
@@ -458,10 +461,12 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         if (shownKey != contentKey()) redraw?.now() else if (changed) redraw?.request()
         if (changed) {
             frameSheet()?.refresh()
+            inspector?.refresh()
             openScreens.values.toList().forEach { it.refresh() }
         }
         // The screens that were open before the view was recreated.
         if (!isHidden) syncScreens()
+        bringSheetBack()
         focusPending()
     }
 
@@ -495,6 +500,9 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val b = binding ?: return
         closePlaces()
         b.railFrame.visibility = View.GONE
+        b.sideRail.visibility = View.GONE
+        b.inspectorFrame.visibility = View.GONE
+        inspector?.clear()
         b.draftStatus.visibility = View.GONE
         positionLabel()?.text = getString(R.string.navigate_no_position)
         b.errorText.visibility = View.GONE
@@ -1434,13 +1442,56 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             EditorPlace.BOOK -> openScreen(BookScreen.Book)
             EditorPlace.HEROES -> openScreen(BookScreen.Heroes)
             EditorPlace.LOCATIONS -> openScreen(BookScreen.Locations)
-            else -> openSheet(place)
+            else -> openFrame(place)
         }
     }
 
-    private fun openSheet(place: EditorPlace) {
+    /** A button of the «кадр» group: its sheet, or the inspector shows it. */
+    private fun openFrame(place: EditorPlace) {
         leavePlace()
-        FrameSheet.open(childFragmentManager, place)
+        if (inspector == null) FrameSheet.open(childFragmentManager, place)
+        editor.frame = place
+        syncInspector()
+    }
+
+    /** The shape of the window (§7.3): the buttons under the column with the sheets, or at its side with the inspector. */
+    private fun setUpShape(b: FragmentEditBinding) {
+        val window = resources.configuration
+        val wide = EditorLayout.isWide(window.screenWidthDp, window.screenHeightDp, window.smallestScreenWidthDp)
+        rail = EditorRail(requireContext(), editor, vertical = wide) { openButton(it) }
+        if (!wide) { b.railFrame.addView(rail); return }
+        b.sideRail.addView(rail)
+        inspector = InspectorPanel(requireContext()) { place, body -> fillInspector(place, body) }.also { b.inspectorFrame.addView(it) }
+        b.inspectorFrame.layoutParams.width = requireContext().dp(EditorLayout.inspectorWidth(window.screenWidthDp))
+        // The sheet that was open before the rotation is the inspector now.
+        FrameSheet.take(childFragmentManager)?.let { editor.frame = it }
+    }
+
+    /** The inspector and the marked button follow the element and the choice. */
+    private fun syncInspector() {
+        val b = binding ?: return
+        val panel = inspector ?: return
+        val ready = unsupportedBook == null && bookData != null
+        val item = currentTapeItem()
+        val place = EditorLayout.inspected(item, editor.frame).takeIf { ready }
+        b.sideRail.isVisible = ready
+        b.inspectorFrame.isVisible = place != null
+        if (ready) rail?.show(item, place)
+        if (place == null) panel.clear() else panel.show(place, contentKey())
+    }
+
+    private fun fillInspector(place: EditorPlace, body: ViewGroup) {
+        if (place != EditorPlace.MORE) { fillSheet(place, body); return }
+        val item = currentTapeItem() as? TapeItem.Page ?: return
+        val page = editablePage(item) ?: return
+        body.addView(QuickBlock.pageMore(body.context, editor, Targets.page(page.page_id), expanded = true) { pageCommands(body.context, page, item) })
+    }
+
+    /** The inspector was rotated away: what was chosen in it is a sheet now, unless the element has no such button. */
+    private fun bringSheetBack() {
+        val place = editor.frame ?: return
+        if (inspector != null || isHidden || frameSheet() != null || editor.screens.isNotEmpty() || childFragmentManager.isStateSaved) return
+        if (place in EditorLayout.buttonsOf(currentTapeItem())) FrameSheet.open(childFragmentManager, place) else editor.frame = null
     }
 
     private fun openScreen(screen: BookScreen) {
@@ -1475,6 +1526,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         if (openScreens.remove(screen) == null) return
         editor.screens = BookScreen.close(editor.screens, screen)
         syncScreens()
+        bringSheetBack()
         editor.saver.autosave()
     }
 
@@ -1533,9 +1585,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
 
     override fun sheetMessages(): View = saveResultPanel(requireContext(), editor) { key, field -> openPlace(key, field) }
 
-    override fun onSheetReady() { focusPending() }
+    override fun onSheetReady(place: EditorPlace) { editor.frame = place; focusPending() }
 
     override fun onSheetClosed() {
+        editor.frame = null
         unitHeaderDuration = null
         unitHeaderLabel = null
         editor.saver.autosave()
@@ -1565,7 +1618,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             }
             if (target == null) return // the element is gone: the list offers to drop its edits
             if (target.key != here?.key) goToTapeItem(target)
-            if (place.group == EditorPlace.Group.FRAME) openSheet(place) else {
+            if (place.group == EditorPlace.Group.FRAME) openFrame(place) else {
                 frameSheet()?.dismissAllowingStateLoss()
                 if (place == EditorPlace.MORE) editor.quickMore.value = true
                 editor.quickField.value = EditorLayout.QUICK_ROW_OF[field] ?: field
@@ -1585,7 +1638,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                 val at = DraftStore.placeOf(want.key, want.field)
                 val found = openScreens.values.lastOrNull()?.focusField(want.key, want.field)
                     ?: frameSheet()?.focus(at)
-                    ?: binding?.contentFrame?.let { focusPlace(it, at) }
+                    ?: binding?.contentFrame?.let { focusPlace(it, at) || inspector?.focus(at) == true }
                 if (found == true) { editor.pendingPlace = null; return@launch }
                 delay(50)
             }
@@ -1646,8 +1699,9 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         b.chipsFrame.isVisible = false
         val ready = unsupportedBook == null && bookData != null
         b.draftStatus.isVisible = ready
-        b.railFrame.isVisible = ready && !keyboardOpen()
-        if (ready) rail?.show(currentTapeItem())
+        b.railFrame.isVisible = ready && inspector == null && !keyboardOpen()
+        if (ready && inspector == null) rail?.show(currentTapeItem())
+        syncInspector()
         // VBook 3.1 book: a final state, not an error to retry (VBOOK_FORMAT_V4.md §9).
         unsupportedBook?.let { buildUnsupportedBook(frame, it); return }
         val book = bookData ?: return
@@ -1662,13 +1716,13 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                     unit == null -> QuickBlock.noUnits(ctx) { showAddStructureDialog(StructureKind.UNIT) }
                     // Without an id the fields would land in the scene.
                     unitId == null -> readOnlyCard(ctx, getString(R.string.field_prompt), unit.image?.prompt.orEmpty())
-                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId), fullTextNotice(ctx, item.chapterId, scene, compact = true))
+                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId), fullTextNotice(ctx, item.chapterId, scene, compact = true), expanded = inspector != null)
                 })
                 QuickBlock.chips(ctx, book, scene, unit,
                     portrait = ::loadPortrait,
                     onHero = { openScreen(BookScreen.Hero(it)) },
                     onLocation = { openScreen(BookScreen.Location(it)) },
-                    onProblem = { openSheet(EditorPlace.SCENE) },
+                    onProblem = { openFrame(EditorPlace.SCENE) },
                 )?.let { b.chipsFrame.addView(it); b.chipsFrame.isVisible = true }
             }
             null -> {}
@@ -1863,7 +1917,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val sc = (ch.scenes ?: emptyList()).firstOrNull { it.scene_id == sceneId } ?: ch.scenes?.firstOrNull() ?: return
         SharedPositionManager.navigateTo(chapterId = chapterId, sceneId = sc.scene_id, unitId = sc.units?.firstOrNull()?.id, chunkId = null, unitIndex = 0)
         closeScreens()
-        openSheet(EditorPlace.SCENE)
+        openFrame(EditorPlace.SCENE)
     }
 
     private fun showAddHeroDialog() {
@@ -2236,18 +2290,21 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     /** A page (cover / part title / epigraph / chapter title): its fields are all in the quick block (§4.3). */
     private fun buildPage(parent: ViewGroup, item: TapeItem.Page) {
         val ctx = parent.context
-        val page = bookData?.findPage(item.sceneId)
-        if (!pageEditorAvailable(page) || page == null) {
+        val page = editablePage(item)
+        if (page == null) {
             parent.addView(readOnlyCard(ctx, "page_id", item.sceneId))
             return
         }
-        parent.addView(QuickBlock.page(ctx, editor, Targets.page(page.page_id)) {
-            when (page.kind) {
-                "cover" -> coverActionsCard(ctx, showOpen = false)
-                "chapter_title" -> item.ownerChapterId?.let { rebuildTitleButton(ctx, it) }
-                else -> null
-            }
-        })
+        parent.addView(QuickBlock.page(ctx, editor, Targets.page(page.page_id), expanded = inspector != null) { pageCommands(ctx, page, item) })
+    }
+
+    private fun editablePage(item: TapeItem.Page): BookPage? = bookData?.findPage(item.sceneId)?.takeIf { pageEditorAvailable(it) }
+
+    /** The actions of a page under its «Ещё». */
+    private fun pageCommands(ctx: Context, page: BookPage, item: TapeItem.Page): View? = when (page.kind) {
+        "cover" -> coverActionsCard(ctx, showOpen = false)
+        "chapter_title" -> item.ownerChapterId?.let { rebuildTitleButton(ctx, it) }
+        else -> null
     }
 
     private fun rebuildTitleButton(ctx: Context, chapterId: String): View =
@@ -2433,6 +2490,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         openScreens.values.toList().also { openScreens.clear() }.forEach { it.dismiss() }
         focusJob?.cancel()
         rail = null
+        inspector = null
         redraw = null
         // Nobody follows the book from here on: the next save reads it again first.
         store.markBookStale()

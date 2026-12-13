@@ -67,6 +67,8 @@ private class QuickRow(
     private val preview: (String) -> String,
     /** A small note in the closed row («+ негатив»); null — nothing to note. */
     private val mark: () -> String? = { null },
+    /** A tablet in landscape: the field is always there, the row only names it (§7.3). */
+    private val expanded: Boolean = false,
     private val body: () -> View,
 ) : LinearLayout(ctx) {
     private val name = draftLabels(ctx).fieldLabel(target, field)
@@ -74,8 +76,8 @@ private class QuickRow(
     private val counter = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val note = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val dot = unsavedDot(ctx)
-    private val title = label(ctx, name, 12f, colorAttr = ACCENT).apply { maxLines = 2; layoutParams = LayoutParams(ctx.dp(84), LayoutParams.WRAP_CONTENT).also { it.marginEnd = ctx.dp(8) } }
-    private val head = row(ctx).apply { minimumHeight = ctx.dp(44); setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4)) }
+    private val title = label(ctx, name, 12f, colorAttr = ACCENT).apply { maxLines = 2; layoutParams = LayoutParams(ctx.dp(if (expanded) 200 else 84), LayoutParams.WRAP_CONTENT).also { it.marginEnd = ctx.dp(8) } }
+    private val head = row(ctx).apply { minimumHeight = ctx.dp(if (expanded) 32 else 44); setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4)) }
     private val place = FrameLayout(ctx).apply { setPadding(ctx.dp(8), 0, ctx.dp(8), ctx.dp(4)) }
     private val done = button(ctx, ctx.heroStr("quick_done")) { close() }.apply {
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).also { it.gravity = Gravity.END; it.setMargins(0, 0, ctx.dp(10), ctx.dp(4)) }
@@ -96,9 +98,11 @@ private class QuickRow(
             setColor(ctx.themed(com.google.android.material.R.attr.colorSurfaceVariant))
         }
         listOf(title, text, note, counter, dot).forEach(head::addView)
-        head.rippled()
-        head.setOnClickListener {
-            if (open) close() else editor.quickField.value = field
+        if (!expanded) {
+            head.rippled()
+            head.setOnClickListener {
+                if (open) close() else editor.quickField.value = field
+            }
         }
         addView(head); addView(place); addView(done)
         sync()
@@ -111,10 +115,10 @@ private class QuickRow(
         if (store.book.value == null) return
         val value = store.fieldValue(target, field)
         val shown = preview(value)
-        val now = editor.quickField.value == field
+        val now = expanded || editor.quickField.value == field
         val noted = mark()
         // Open: the input under it shows the text, its counter and the negative.
-        val parts = EditorLayout.rowParts(now, marked = noted != null, limited = limit != null)
+        val parts = EditorLayout.rowParts(now, marked = noted != null, limited = limit != null, expanded = expanded)
         text.isVisible = EditorLayout.RowPart.PREVIEW in parts
         text.full = shown.ifEmpty { context.heroStr("quick_empty") }
         text.setTextColor(context.themed(if (shown.isEmpty()) MUTED else ON_SURFACE))
@@ -139,30 +143,30 @@ internal object QuickBlock {
 
     private fun fieldRow(
         ctx: Context, editor: EditorViewModel, target: String, field: String,
-        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null,
-    ): View = QuickRow(ctx, editor, target, field, limit, ::lines) {
+        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null, expanded: Boolean = false,
+    ): View = QuickRow(ctx, editor, target, field, limit, ::lines, expanded = expanded) {
         draftCard(ctx, editor, target, field, multiline = multiline, maxLength = limit, named = false, inputType = inputType)
     }
 
-    /** [notice] — the notice about the voice text, right under the text of the unit. */
-    fun unit(ctx: Context, editor: EditorViewModel, target: String, notice: View?): View = column(ctx).apply {
+    /** [notice] — the notice about the voice text, right under the text of the unit; [expanded] — every field is open. */
+    fun unit(ctx: Context, editor: EditorViewModel, target: String, notice: View?, expanded: Boolean = false): View = column(ctx).apply {
         for (field in EditorLayout.quickUnitRows()) when (field) {
             "text" -> {
-                addView(fieldRow(ctx, editor, target, field, multiline = true))
+                addView(fieldRow(ctx, editor, target, field, multiline = true, expanded = expanded))
                 notice?.let(::addView)
             }
-            "image.prompt" -> addView(promptRow(ctx, editor, target))
-            "image.shot" -> addView(QuickRow(ctx, editor, target, field, null, { shotLabel(ctx, it) }) { shotPicker(ctx, editor, target) })
-            else -> addView(fieldRow(ctx, editor, target, field, multiline = true, limit = editor.store.promptLimit))
+            "image.prompt" -> addView(promptRow(ctx, editor, target, expanded))
+            "image.shot" -> addView(QuickRow(ctx, editor, target, field, null, { shotLabel(ctx, it) }, expanded = expanded) { shotPicker(ctx, editor, target) })
+            else -> addView(fieldRow(ctx, editor, target, field, multiline = true, limit = editor.store.promptLimit, expanded = expanded))
         }
     }
 
     /** The prompt with the negative as the second field of the opened row. */
-    private fun promptRow(ctx: Context, editor: EditorViewModel, target: String): View {
+    private fun promptRow(ctx: Context, editor: EditorViewModel, target: String, expanded: Boolean): View {
         val limit = editor.store.promptLimit
         return QuickRow(ctx, editor, target, "image.prompt", limit, ::lines, mark = {
             if (EditorLayout.hasNegativeMark(editor.store.fieldValue(target, "image.negative"))) ctx.heroStr("quick_negative_mark") else null
-        }) {
+        }, expanded = expanded) {
             column(ctx).apply {
                 addView(draftCard(ctx, editor, target, "image.prompt", multiline = true, maxLength = limit, named = false))
                 addView(draftCard(ctx, editor, target, "image.negative", label = ctx.heroStr("quick_negative")))
@@ -170,44 +174,46 @@ internal object QuickBlock {
         }
     }
 
-    /** [commands] — the actions of the page under its «Ещё». */
-    fun page(ctx: Context, editor: EditorViewModel, target: String, commands: () -> View?): View = column(ctx).apply {
+    /** [commands] — the actions of the page under its «Ещё»; [expanded] — every field is open and «Ещё» is in the inspector. */
+    fun page(ctx: Context, editor: EditorViewModel, target: String, expanded: Boolean = false, commands: () -> View?): View = column(ctx).apply {
         val off = hint(ctx, ctx.heroStr("quick_audio_off")).apply { setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(10)) }
-        val audio = fieldRow(ctx, editor, target, "audioText", multiline = true)
-        addView(fieldRow(ctx, editor, target, "text", multiline = true))
+        val audio = fieldRow(ctx, editor, target, "audioText", multiline = true, expanded = expanded)
+        addView(fieldRow(ctx, editor, target, "text", multiline = true, expanded = expanded))
         addView(off); addView(audio)
-        addView(fieldRow(ctx, editor, target, "style"))
+        addView(fieldRow(ctx, editor, target, "style", expanded = expanded))
         fun syncAudio() {
             val silent = editor.store.fieldValue(target, "noAudio") == "1"
             off.isVisible = silent
             audio.isVisible = !silent
         }
         syncAudio()
+        whileAttached { combine(editor.store.state, editor.store.book) { _, _ -> }.collect { syncAudio() } }
+        if (expanded) return@apply
 
         val more = FrameLayout(ctx)
         val toggle = textButton(ctx, "") { if (editor.quickMore.value) more.leaveField(); editor.quickMore.value = !editor.quickMore.value }
         addView(toggle.wrapped()); addView(more)
-        whileAttached { combine(editor.store.state, editor.store.book) { _, _ -> }.collect { syncAudio() } }
         fun syncMore(open: Boolean) {
             toggle.text = ctx.heroStr("quick_more") + if (open) " ▴" else " ▾"
             more.removeAllViews()
-            if (open) more.addView(pageMore(ctx, editor, target, commands))
+            if (open) more.addView(pageMore(ctx, editor, target, commands = commands))
         }
         syncMore(editor.quickMore.value)
         var drawn = editor.quickMore.value
         whileAttached { editor.quickMore.collect { if (it != drawn) { drawn = it; syncMore(it) } } }
     }
 
-    private fun pageMore(ctx: Context, editor: EditorViewModel, target: String, commands: () -> View?): View = column(ctx).apply {
-        val voice = fieldRow(ctx, editor, target, "voice")
+    /** «Ещё» of a page: under its quick block, or in the inspector ([expanded]). */
+    fun pageMore(ctx: Context, editor: EditorViewModel, target: String, expanded: Boolean = false, commands: () -> View?): View = column(ctx).apply {
+        val voice = fieldRow(ctx, editor, target, "voice", expanded = expanded)
         addView(voice)
         addView(CheckBox(ctx).apply {
             text = ctx.heroStr("page_no_audio")
             bindDraftFlag(editor.store, target, "noAudio") { voice.isVisible = !it }
         })
         addView(ConflictNote(ctx, editor, target, "noAudio", inForm = true))
-        addView(fieldRow(ctx, editor, target, "prompt", multiline = true, limit = editor.store.promptLimit))
-        addView(fieldRow(ctx, editor, target, "hold", inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL))
+        addView(fieldRow(ctx, editor, target, "prompt", multiline = true, limit = editor.store.promptLimit, expanded = expanded))
+        addView(fieldRow(ctx, editor, target, "hold", inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, expanded = expanded))
         addView(hint(ctx, ctx.heroStr("page_hold_hint")))
         commands()?.let(::addView)
     }
