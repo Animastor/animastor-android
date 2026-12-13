@@ -1263,6 +1263,7 @@
 
     <!-- Editor layout V2 (EDITOR_LAYOUT_V2.md §2–§6) — the keys and texts of web i18n.ts -->
     <string name="back">Back</string>
+    <string name="edit_unit_no_id">This unit has no id, its fields are not available</string>
     <string name="quick_no_units">This scene has no units</string>
     <string name="quick_more">More</string>
     <string name="quick_done">Done</string>

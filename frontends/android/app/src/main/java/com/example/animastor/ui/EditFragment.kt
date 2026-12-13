@@ -43,6 +43,7 @@ import com.example.animastor.ui.editor.QuickBlock
 import com.example.animastor.ui.editor.SceneLookPatchView
 import com.example.animastor.ui.editor.TargetKind
 import com.example.animastor.ui.editor.Targets
+import com.example.animastor.ui.editor.TrackLoads
 import com.example.animastor.ui.editor.draftCard
 import com.example.animastor.ui.editor.focusPlace
 import com.example.animastor.ui.editor.followKeyboard
@@ -67,7 +68,10 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -112,6 +116,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     private var isPlaying = false
     private var playbackJob: Job? = null
     private var timelineDirty = false
+    private val tracks = TrackLoads()
     /** The header of the «Модуль» sheet — «Модуль 2/5» left, clock + duration right, live-updated. */
     private var unitHeaderLabel: TextView? = null
     private var unitHeaderDuration: TextView? = null
@@ -327,6 +332,15 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                 if (editor.saver.writes != seen) { seen = editor.saver.writes; viewModel.markUnsavedChanges() }
             }
         }
+        // A finished generation may have written the narration of this very place.
+        // A sound in progress is not cut: the next move reads the new track.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.playbackPrepared.collect { prep ->
+                if (prep.bookId != viewModel.bookId) return@collect
+                tracks.stale()
+                if (bookData != null && !isPlaying) launch { loadTimelineData() }
+            }
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // The book read by a save itself, or before a rotation: show it
@@ -409,6 +423,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                 clearEditor()
                 return@launch
             }
+            tracks.stale()
             loadTimelineData()
         }
     }
@@ -498,6 +513,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         b.timelinePanel.visibility = View.GONE
         b.trackMissing.visibility = View.GONE
         stopPlayback()
+        tracks.reset()
         waveformData = null
         timingData = null
         originalTimings = null
@@ -1730,6 +1746,12 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         unitHeaderDuration = dur
         ll.addView(header)
         updateUnitHeaderLabel()
+        // Without an id the unit cannot be addressed: its fields would land in the scene.
+        EditorLayout.unitSheetNote(u.id)?.let {
+            ll.addView(hint(ctx, ctx.heroStr(it)).apply { textSize = 14f; setPadding(0, ctx.dp(8), 0, ctx.dp(8)) })
+            parent.addView(ll)
+            return
+        }
         // id is a read-only system field (kept in JSON style);
         // type is translated (user asked: "type" → "тип"/"type")
         ll.addView(readOnlyCard(ctx, "id", u.id ?: ""))
@@ -2412,6 +2434,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         redraw = null
         // Nobody follows the book from here on: the next save reads it again first.
         store.markBookStale()
+        tracks.reset()
         stopPlayback()
         playbackJob?.cancel()
         mediaPlayer?.release()
@@ -2424,91 +2447,87 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         super.onDestroyView()
     }
 
-    private suspend fun loadTimelineData() {
-        val b = binding ?: return
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return
-
+    private fun trackKey(): String? {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return null
+        val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return null
+        val (chId, scId) = mediaPair() ?: return null
         val pageId = currentPageId()
-        b.timelineWaveform.selectionEnabled = pageId == null
-        b.timelineResetButton.isVisible = pageId == null
-        if (pageId != null) {
-            loadPageTimeline(bookId, pageId, buildId)
-            return
-        }
-        val (chId, scId) = mediaPair() ?: return
-        var missing = false // 404 — «audio not ready»; any other failure says nothing about the narration
-
-        try {
-            val waveformJob = lifecycleScope.launch {
-                try {
-                    waveformData = viewModel.repository.getSceneWaveform(bookId, chId, scId, buildId)
-                } catch (e: Exception) {
-                    missing = (e as? retrofit2.HttpException)?.code() == 404
-                    waveformData = null
-                }
-            }
-            val timingsJob = lifecycleScope.launch {
-                try {
-                    timingData = viewModel.repository.getSceneTimings(bookId, chId, scId, buildId)
-                } catch (_: Exception) {
-                    timingData = null
-                }
-            }
-            waveformJob.join()
-            timingsJob.join()
-            if (binding == null || mediaPair() != chId to scId) return
-
-            val wd = waveformData
-            val td = timingData
-            b.trackMissing.isVisible = missing
-
-            if (wd != null && td != null) {
-                audioDurationMs = (wd.duration_sec * 1000).toLong()
-                val computedUnits = computeInitialTimings(td, audioDurationMs)
-                timingData = td.copy(units = computedUnits)
-                originalTimings = computedUnits.associate { it.unit_id to (it.start_ms to it.end_ms) }
-
-                b.timelineWaveform.setPeaks(wd.peaks)
-                b.timelineWaveform.setDurationMs(audioDurationMs)
-                updateTimelineSelection()
-                updateUnitHeaderLabel()
-                b.timelinePanel.isVisible = true
-                setTimelineCollapsed(timelineCollapsed) // re-apply collapsed strip state
-
-                releaseAudio()
-                loadAudioFileSync()
-            } else {
-                b.timelinePanel.isVisible = false
-            }
-        } catch (_: Exception) {
-            b.timelinePanel.isVisible = false
-        }
+        return TrackLoads.keyOf(bookId, buildId, chId, scId, if (pageId == null) currentScene() else null,
+            pageAudio = pageId != null && bookData?.findPage(pageId)?.audio != null)
     }
 
-    /** A page has no units: its narration is shown whole, without the timing
-     *  handles; a page without narration has no timeline at all. */
-    private suspend fun loadPageTimeline(bookId: String, pageId: String, buildId: String) {
+    /** The track of the place. Another unit of the same scene moves the selection only:
+     *  the waveform stays and the sound plays on (web parity). */
+    private suspend fun loadTimelineData() {
+        val b = binding ?: return
+        val key = trackKey() ?: return
+        val (chId, scId) = mediaPair() ?: return
+        val bookId = viewModel.bookId
+        val buildId = viewModel.buildId
+        val pageId = currentPageId()
+        val load = tracks.begin(key)
+        if (load == null) {
+            updateTimelineSelection()
+            updateUnitHeaderLabel()
+            return
+        }
+        b.timelineWaveform.selectionEnabled = pageId == null
+        b.timelineResetButton.isVisible = pageId == null
         releaseAudio()
         waveformData = null
         timingData = null
         originalTimings = null
-        binding?.timelinePanel?.isVisible = false
-        binding?.trackMissing?.isVisible = false // a page without narration is complete as it is
-        if (bookData?.findPage(pageId)?.audio == null) return
-        val wd = runCatching {
-            viewModel.repository.getSceneWaveform(bookId, PAGES_CHAPTER, pageId, buildId)
-        }.onFailure {
-            if (currentPageId() == pageId) binding?.trackMissing?.isVisible = (it as? retrofit2.HttpException)?.code() == 404
-        }.getOrNull() ?: return
-        val b = binding ?: return
-        if (currentPageId() != pageId) return
+        if (pageId != null) {
+            b.timelinePanel.isVisible = false
+            b.trackMissing.isVisible = false // a page without narration is complete as it is
+            if (bookData?.findPage(pageId)?.audio == null) return
+        }
+
+        var missing = false // 404 — «audio not ready»; any other failure says nothing about the narration
+        val (wd, td) = coroutineScope {
+            val wave = async {
+                try {
+                    viewModel.repository.getSceneWaveform(bookId, chId, scId, buildId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    missing = (e as? retrofit2.HttpException)?.code() == 404
+                    null
+                }
+            }
+            // A page has no units: its narration is shown whole, without the timing handles.
+            val timings = async {
+                if (pageId != null) null else try {
+                    viewModel.repository.getSceneTimings(bookId, chId, scId, buildId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            wave.await() to timings.await()
+        }
+        if (binding == null || !tracks.isCurrent(load)) return
+
+        b.trackMissing.isVisible = missing
+        if (wd == null || (pageId == null && td == null)) {
+            if (!missing) tracks.failed(load)
+            b.timelinePanel.isVisible = false
+            return
+        }
         waveformData = wd
         audioDurationMs = (wd.duration_sec * 1000).toLong()
         b.timelineWaveform.setPeaks(wd.peaks)
         b.timelineWaveform.setDurationMs(audioDurationMs)
+        if (td != null) {
+            val computedUnits = computeInitialTimings(td, audioDurationMs)
+            timingData = td.copy(units = computedUnits)
+            originalTimings = computedUnits.associate { it.unit_id to (it.start_ms to it.end_ms) }
+            updateTimelineSelection()
+            updateUnitHeaderLabel()
+        }
         b.timelinePanel.isVisible = true
-        setTimelineCollapsed(timelineCollapsed)
+        setTimelineCollapsed(timelineCollapsed) // re-apply collapsed strip state
         loadAudioFileSync()
     }
 
@@ -2532,11 +2551,12 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return
         val pair = mediaPair() ?: return
         val (chId, scId) = pair
+        val key = trackKey()
 
         lifecycleScope.launch {
             try {
                 val bytes = viewModel.repository.getSceneAudio(bookId, chId, scId, buildId)
-                if (binding == null || mediaPair() != pair) return@launch
+                if (binding == null || mediaPair() != pair || !tracks.holds(key)) return@launch
                 val file = File(requireContext().cacheDir, "scene-${bookId}-${chId}-${scId}.mp3")
                 file.writeBytes(bytes)
                 audioFile = file
@@ -2559,6 +2579,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     private fun updateTimelineSelection() {
         val b = binding ?: return
         val td = timingData ?: return
+        if (!tracks.holds(trackKey())) return // still the times of the place left behind
         val pos = SharedPositionManager.current.value
         val unit = td.units.getOrNull(pos.unitIndex) ?: return
         b.timelineWaveform.setSelectionRange(unit.start_ms, unit.end_ms, unit.unit_id)
@@ -2690,11 +2711,13 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         val buildId = viewModel.buildId.takeIf { it.isNotBlank() } ?: return
 
+        val key = trackKey()
         try {
             val boundaries = td.units.map { TimingBoundary(it.unit_id, it.start_ms, it.end_ms) }
             val response = viewModel.repository.updateSceneTimings(
                 bookId, ch.chapter_id ?: "", sc.scene_id ?: "", buildId, boundaries
             )
+            if (!tracks.holds(key)) return // another track is here by now
             val responseMap = response.units.associateBy { it.unit_id }
             val updatedUnits = td.units.map { u ->
                 val r = responseMap[u.unit_id]

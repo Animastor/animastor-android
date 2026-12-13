@@ -65,20 +65,28 @@ private class QuickRow(
     private val limit: Int?,
     /** The text of the closed row; "" — no value. */
     private val preview: (String) -> String,
-    previewLines: Int = 2,
     /** A small note in the closed row («+ негатив»); null — nothing to note. */
     private val mark: () -> String? = { null },
     private val body: () -> View,
 ) : LinearLayout(ctx) {
     private val name = draftLabels(ctx).fieldLabel(target, field)
-    private val text = PreviewText(ctx, previewLines).apply { textSize = 14f; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
+    private val text = PreviewText(ctx, EditorLayout.previewLines(target, field)).apply { textSize = 14f; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
     private val counter = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val note = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val dot = unsavedDot(ctx)
     private val title = label(ctx, name, 12f, colorAttr = ACCENT).apply { maxLines = 2; layoutParams = LayoutParams(ctx.dp(84), LayoutParams.WRAP_CONTENT).also { it.marginEnd = ctx.dp(8) } }
     private val head = row(ctx).apply { minimumHeight = ctx.dp(44); setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4)) }
     private val place = FrameLayout(ctx).apply { setPadding(ctx.dp(8), 0, ctx.dp(8), ctx.dp(4)) }
+    private val done = button(ctx, ctx.heroStr("quick_done")) { close() }.apply {
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).also { it.gravity = Gravity.END; it.setMargins(0, 0, ctx.dp(10), ctx.dp(4)) }
+    }
     private var open = false
+
+    /** «Готово» or the name of the row: the field is left (and saved), the keyboard goes away. */
+    private fun close() {
+        leaveFieldAndKeyboard()
+        editor.quickField.value = null
+    }
 
     init {
         orientation = VERTICAL
@@ -90,10 +98,9 @@ private class QuickRow(
         listOf(title, text, note, counter, dot).forEach(head::addView)
         head.rippled()
         head.setOnClickListener {
-            if (open) leaveField()
-            editor.quickField.value = if (open) null else field
+            if (open) close() else editor.quickField.value = field
         }
-        addView(head); addView(place)
+        addView(head); addView(place); addView(done)
         sync()
         val s = editor.store
         whileAttached { combine(s.state, s.book, editor.quickField, editor.saver.report) { _, _, _, _ -> }.collect { sync() } }
@@ -115,6 +122,7 @@ private class QuickRow(
         if (limit != null) counter.text = "${value.length}/$limit"
         note.text = noted.orEmpty()
         note.isVisible = EditorLayout.RowPart.MARK in parts
+        done.isVisible = EditorLayout.RowPart.DONE in parts
         val unsaved = store.entryOf(target, field) != null
         dot.isVisible = unsaved
         title.setTextColor(context.themed(if (editor.issueOf(target, field) != null) com.google.android.material.R.attr.colorError else ACCENT))
@@ -131,8 +139,8 @@ internal object QuickBlock {
 
     private fun fieldRow(
         ctx: Context, editor: EditorViewModel, target: String, field: String,
-        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null, previewLines: Int = 2,
-    ): View = QuickRow(ctx, editor, target, field, limit, ::lines, previewLines) {
+        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null,
+    ): View = QuickRow(ctx, editor, target, field, limit, ::lines) {
         draftCard(ctx, editor, target, field, multiline = multiline, maxLength = limit, named = false, inputType = inputType)
     }
 
@@ -140,7 +148,7 @@ internal object QuickBlock {
     fun unit(ctx: Context, editor: EditorViewModel, target: String, notice: View?): View = column(ctx).apply {
         for (field in EditorLayout.quickUnitRows()) when (field) {
             "text" -> {
-                addView(fieldRow(ctx, editor, target, field, multiline = true, previewLines = 3))
+                addView(fieldRow(ctx, editor, target, field, multiline = true))
                 notice?.let(::addView)
             }
             "image.prompt" -> addView(promptRow(ctx, editor, target))

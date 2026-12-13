@@ -13,6 +13,13 @@ internal fun View.leaveField() {
     requestFocus()
 }
 
+/** [leaveField], and the keyboard goes away with it. */
+internal fun View.leaveFieldAndKeyboard() {
+    if (findFocus() !is EditText) return
+    context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+    leaveField()
+}
+
 /**
  * The root of a place with fields: it stays above the keyboard and inside the
  * system bars, whether the window is resized or not (edge-to-edge of Android

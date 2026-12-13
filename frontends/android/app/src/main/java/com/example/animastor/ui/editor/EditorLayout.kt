@@ -45,6 +45,9 @@ object EditorLayout {
         return (if (item.unit == null) frame - EditorPlace.UNIT else frame) + book
     }
 
+    /** The string key of the message that stands for the fields of «Модуль»; null — the fields are there. */
+    fun unitSheetNote(unitId: String?): String? = if (unitId.isNullOrEmpty()) "edit_unit_no_id" else null
+
     /** The rows of the quick block of a unit, top to bottom. */
     fun quickUnitRows(): List<String> = QUICK_UNIT_FIELDS.filter { it !in QUICK_ROW_OF }
 
@@ -100,13 +103,16 @@ object EditorLayout {
     }
 
     /** What a quick row shows beside its name; an opened one — only the field under it. */
-    enum class RowPart { PREVIEW, MARK, COUNTER }
+    enum class RowPart { PREVIEW, MARK, COUNTER, DONE }
 
-    fun rowParts(open: Boolean, marked: Boolean, limited: Boolean): Set<RowPart> = if (open) emptySet() else
+    fun rowParts(open: Boolean, marked: Boolean, limited: Boolean): Set<RowPart> = if (open) setOf(RowPart.DONE) else
         setOfNotNull(RowPart.PREVIEW, RowPart.MARK.takeIf { marked }, RowPart.COUNTER.takeIf { limited })
 
     /** String keys of the message of the voice-text notice in the quick block: one line, whatever it says. */
     fun noticeText(unsaved: Boolean): String = if (unsaved) "full_text_save_first" else "full_text_manual_short"
+
+    /** The lines of the preview of a closed row: the unit text — three, the others — two, at any width (§4). */
+    fun previewLines(target: String, field: String): Int = if (field == "text" && target.startsWith("unit:")) 3 else 2
 
     private val BEFORE_ELLIPSIS = Regex("[\\s.,;:!?…–—-]+$")
 
