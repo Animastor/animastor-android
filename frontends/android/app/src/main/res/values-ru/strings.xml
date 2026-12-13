@@ -1223,6 +1223,7 @@
 
     <!-- Editor layout V2 (EDITOR_LAYOUT_V2.md §2–§6) — the keys and texts of web i18n.ts -->
     <string name="back">Назад</string>
+    <string name="edit_unit_no_id">У модуля нет id, поля недоступны</string>
     <string name="quick_no_units">В сцене нет модулей</string>
     <string name="quick_more">Ещё</string>
     <string name="quick_done">Готово</string>

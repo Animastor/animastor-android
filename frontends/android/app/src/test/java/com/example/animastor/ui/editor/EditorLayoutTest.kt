@@ -86,12 +86,26 @@ class EditorLayoutTest {
         assertEquals("no narrator.json: the id is enough", listOf("yura", "storyteller"), chips(null, emptyList()))
     }
 
-    @Test fun `an opened row has only its name and field, the notice is one short line`() {
+    @Test fun `an opened row has only its name, field and «Готово», the notice is one short line`() {
         for (marked in listOf(true, false)) for (limited in listOf(true, false))
-            assertEquals(emptySet<EditorLayout.RowPart>(), EditorLayout.rowParts(open = true, marked = marked, limited = limited))
-        assertEquals(EditorLayout.RowPart.values().toSet(), EditorLayout.rowParts(open = false, marked = true, limited = true))
+            assertEquals(setOf(EditorLayout.RowPart.DONE), EditorLayout.rowParts(open = true, marked = marked, limited = limited))
+        assertEquals(EditorLayout.RowPart.values().toSet() - EditorLayout.RowPart.DONE, EditorLayout.rowParts(open = false, marked = true, limited = true))
         assertEquals(setOf(EditorLayout.RowPart.PREVIEW), EditorLayout.rowParts(open = false, marked = false, limited = false))
         assertEquals(listOf("full_text_manual_short", "full_text_save_first"), listOf(false, true).map(EditorLayout::noticeText))
+    }
+
+    @Test fun `a closed row shows two lines, the text of a unit three`() {
+        val unit = Targets.unit("ch-0", "sc-1", "iu0000")
+        assertEquals(listOf(3, 2, 2, 2), EditorLayout.quickUnitRows().map { EditorLayout.previewLines(unit, it) })
+        assertEquals("the text of a page is not the text of a unit", 2, EditorLayout.previewLines(Targets.page("pg-cover"), "text"))
+    }
+
+    @Test fun `the sheet «Модуль» of a unit without an id says so, in both languages`() {
+        assertEquals(null, EditorLayout.unitSheetNote("iu0000"))
+        for (id in listOf(null, "")) assertEquals("edit_unit_no_id", EditorLayout.unitSheetNote(id))
+        fun text(dir: String) = Regex("name=\"edit_unit_no_id\">([^<]+)<").find(java.io.File("src/main/res/$dir/strings.xml").readText())?.groupValues?.get(1)
+        assertEquals("У модуля нет id, поля недоступны", text("values-ru"))
+        assertTrue(text("values").orEmpty().isNotBlank())
     }
 
     @Test fun `the preview is cut without double punctuation`() {
