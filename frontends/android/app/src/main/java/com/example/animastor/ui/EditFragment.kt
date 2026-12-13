@@ -1055,6 +1055,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                         viewModel.repository.createUnit(bookId, chapterIdForScene(sceneId ?: "") ?: "", sceneId ?: "", body)
                     }
                 }
+                store.markBookStale() // the rev of the scene grew
                 // Reposition to the created element — the position observer's
                 // loadAndSync re-fetches the book and rebuilds the tab.
                 when (kind) {
@@ -2340,6 +2341,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                 lifecycleScope.launch {
                     try {
                         viewModel.repository.rebuildTitlePage(bookId, chapterId)
+                        store.markBookStale() // the rev of the page grew
                         Toast.makeText(requireContext(), R.string.title_page_rebuilt, Toast.LENGTH_SHORT).show()
                         loadAndSync()
                     } catch (e: Exception) {

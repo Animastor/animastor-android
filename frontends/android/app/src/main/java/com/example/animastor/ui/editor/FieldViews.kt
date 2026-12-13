@@ -71,7 +71,7 @@ internal fun draftCard(
         bindDraft(editor.store, target, field, maxLength)
     })
     addView(inputCard(ctx, til))
-    addView(ConflictNote(ctx, editor, target, field))
+    addView(ConflictNote(ctx, editor, target, field, inForm = true))
 }
 
 internal fun View.wrapped(): View = apply {

@@ -152,6 +152,8 @@ data class VoiceConfig(
 
 data class Location(
     val id: String? = null,
+    /** Edit counter (backend ≥ editor 0.13.0), sent back as `if_rev`; null — an older backend. */
+    val rev: Int? = null,
     val name: String? = null,
     val description: String? = null,
     /** Global environment template — scene environments override it per-field. */
@@ -195,6 +197,8 @@ data class Chapter(
 
 data class Scene(
     val scene_id: String? = null,
+    /** Edit counter (backend ≥ editor 0.13.0), sent back as `if_rev`; null — an older backend. */
+    val rev: Int? = null,
     val scene_title: String? = null,
     /** Ready server caption («Сцена 2»), never numbered on the client. */
     val display_label: String? = null,
@@ -230,6 +234,8 @@ data class PageAudio(
 /** One picture for the whole page duration (+ its own audio, optional). */
 data class BookPage(
     val page_id: String = "",
+    /** Edit counter (backend ≥ editor 0.13.0), sent back as `if_rev`; null — an older backend. */
+    val rev: Int? = null,
     val kind: String? = null,
     /** The text on the picture (verbatim). */
     val text: String? = null,
@@ -266,6 +272,8 @@ data class BookStructure(
 
 data class PatchPageResponse(
     val saved: Boolean = false,
+    /** The rev after the write; null — an older backend. */
+    val rev: Int? = null,
     val book_id: String? = null,
     val page_id: String? = null,
     val page: BookPage? = null,

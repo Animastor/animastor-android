@@ -118,7 +118,7 @@ internal class SceneLookPatchView(ctx: Context, private val editor: EditorViewMo
             for (f in SceneLooks.LOOK_PATCH_FIELDS) {
                 val key = DraftFields.lookPatchKey(id, f)
                 inputs[f]?.tag = DraftStore.placeOf(target, key)
-                notes[f]?.let { it.removeAllViews(); it.addView(ConflictNote(context, editor, target, key)) }
+                notes[f]?.let { it.removeAllViews(); it.addView(ConflictNote(context, editor, target, key, inForm = true)) }
             }
         }
     }

@@ -41,12 +41,15 @@ interface DraftApi {
     suspend fun book(bookId: String): BookData
     /** null clears a field. */
     suspend fun patchMetadata(bookId: String, fields: Map<String, String?>)
-    suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>)
-    /** → the number of elements the change made stale. */
-    suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>): Int
-    suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>)
+    /** [body] — with `if_rev` when there is one to check. → the new rev; null — an older backend. */
+    suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>): Int?
+    suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage
+    suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>, ifRev: Int?): Int?
     suspend fun patchHero(bookId: String, heroId: String, fields: Map<String, Any?>, ifRev: String?): HeroMutationResult
 }
+
+/** [dirty] — the number of elements the change made stale. */
+data class SavedPage(val rev: Int?, val dirty: Int)
 
 data class DraftIssue(
     val key: String, val field: String, val message: UiText,
@@ -130,7 +133,7 @@ class DraftSaver(
         return job
     }
 
-    /** Save the whole draft with the field being typed into; [only] — one target («Оставить моё» of a hero). */
+    /** Save the whole draft with the field being typed into; [only] — one target («Оставить моё» after a refusal). */
     fun start(only: String? = null): Deferred<SaveReport> = request(all = true, only)
 
     suspend fun save(only: String? = null): SaveReport = start(only).await()
@@ -181,7 +184,7 @@ class DraftSaver(
                 if (limit != null && length > limit) add(field, "draft_prompt_too_long", length, limit)
             }
             if (store.isGone(key)) { add(changes.keys.first(), "draft_gone", whole = true); continue }
-            if (key in store.revConflicts) { add(changes.keys.first(), "hero_rev_conflict", whole = true); continue }
+            if (key in store.revConflicts) { add(changes.keys.first(), DraftFields.revConflictText(key), whole = true); continue }
             changes.keys.filter { store.hasConflict(key, it) }.forEach { add(it, "draft_conflict_choose") }
 
             val p = DraftFields.parseTarget(key)
@@ -231,15 +234,20 @@ class DraftSaver(
                 } else p.sceneId
                 suspend {
                     if (sceneId == null) throw NoSceneError()
-                    api.patchScene(bookId, p.chapterId, sceneId, body)
+                    val guard = store.ifRev(key)?.let { mapOf("if_rev" to it) }.orEmpty()
+                    store.learnRev(bookId, key, api.patchScene(bookId, p.chapterId, sceneId, body + guard))
                     null
                 }
             }
-            TargetKind.LOCATION -> suspend { api.patchLocation(bookId, p.id, changes); null }
+            TargetKind.LOCATION -> suspend { store.learnRev(bookId, key, api.patchLocation(bookId, p.id, changes, store.ifRev(key))); null }
             TargetKind.PAGE -> {
                 val diff = book.findPage(p.id)?.let { pageDiff(it, book, key, changes) } as? PageFieldsResult.Ok
                 if (diff == null || diff.fields.isEmpty()) return null
-                suspend { api.patchPage(bookId, p.id, diff.fields).takeIf { it > 0 }?.let { UiText.Key("page_saved_dirty", listOf(it)) } }
+                suspend {
+                    val res = api.patchPage(bookId, p.id, diff.fields, store.ifRev(key))
+                    store.learnRev(bookId, key, res.rev)
+                    if (res.dirty > 0) UiText.Key("page_saved_dirty", listOf(res.dirty)) else null
+                }
             }
             TargetKind.HERO -> {
                 val hero = DraftFields.findHero(book, p.id) ?: return null
@@ -260,6 +268,7 @@ class DraftSaver(
 
     private fun messageOf(key: String, e: Exception): UiText {
         if (e is NoSceneError) return UiText.Key("draft_chapter_no_scene")
+        if (isRevConflict(e)) return UiText.Key(DraftFields.revConflictText(key))
         if (e is HeroApiError && DraftFields.parseTarget(key).kind == TargetKind.PAGE && (e.code ?: e.error) == "invalid_page_field") {
             val field = e.body?.get("field")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
             return UiText.Key("page_invalid_field", listOf(field, e.message.orEmpty()))
@@ -321,7 +330,12 @@ class DraftSaver(
             } catch (e: Exception) {
                 store.failSend(key)
                 if (isNetworkError(e)) { network = true; break }
-                if (isRevConflict(e)) { store.markRevConflict(key); reread = true }
+                if (isRevConflict(e)) {
+                    val rev = (e as HeroApiError).body?.get("rev")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    store.learnRev(bookId, key, rev?.asInt)
+                    store.markRevConflict(key)
+                    reread = true
+                }
                 failures += SaveFailure(key, messageOf(key, e))
             }
         }

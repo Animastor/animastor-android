@@ -214,13 +214,23 @@ class EditorViewModelTest {
             real.patchMetadata("b1", mapOf("author" to null))
             assertEquals("PATCH /api/v1/book/b1/metadata" to JsonParser.parseString("""{"author":null}"""), sent())
             answer(200, """{"saved":true,"dirty_scenes":3}""")
-            assertEquals(3, real.patchPage("b1", "pg-1", mapOf("audio" to null, "hold_seconds" to null)))
+            assertEquals(SavedPage(null, 3), real.patchPage("b1", "pg-1", mapOf("audio" to null, "hold_seconds" to null), null))
             assertEquals("PATCH /api/v1/book/b1/pages/pg-1" to JsonParser.parseString("""{"fields":{"audio":null,"hold_seconds":null}}"""), sent())
             answer(200, "{}")
             real.patchScene("b1", "c", "s", mapOf("fields" to mapOf("text" to ""), "unit_id" to "iu"))
             assertEquals("PATCH /api/v1/book/b1/scene/c/s" to JsonParser.parseString("""{"fields":{"text":""},"unit_id":"iu"}"""), sent())
+            // `rev` of the answer and `if_rev` of the request (backend with rev)
+            answer(200, """{"saved":true,"rev":8,"dirty_scenes":1}""")
+            assertEquals(SavedPage(8, 1), real.patchPage("b1", "pg-1", mapOf("audio" to null), 7))
+            assertEquals("PATCH /api/v1/book/b1/pages/pg-1" to JsonParser.parseString("""{"fields":{"audio":null},"if_rev":7}"""), sent())
+            answer(200, """{"saved":true,"rev":1}""")
+            assertEquals(1, real.patchLocation("b1", "park", mapOf("name" to "x"), 0))
+            assertEquals("PATCH /api/v1/book/b1/locations/park" to JsonParser.parseString("""{"fields":{"name":"x"},"if_rev":0}"""), sent())
+            answer(200, """{"saved":true,"rev":5}""")
+            assertEquals(5, real.patchScene("b1", "c", "s", mapOf("fields" to mapOf("text" to ""), "if_rev" to 4)))
+            assertEquals("PATCH /api/v1/book/b1/scene/c/s" to JsonParser.parseString("""{"fields":{"text":""},"if_rev":4}"""), sent())
             answer(400, """{"error":"legacy_field","message":"Так нельзя"}""")
-            val e = runCatching { real.patchLocation("b1", "park", mapOf("name" to "x")) }.exceptionOrNull() as HeroApiError
+            val e = runCatching { real.patchLocation("b1", "park", mapOf("name" to "x"), null) }.exceptionOrNull() as HeroApiError
             assertEquals(listOf<Any?>(400, "Так нельзя", "legacy_field"), listOf(e.status, e.message, e.code))
         } finally { server.shutdown() }
     }

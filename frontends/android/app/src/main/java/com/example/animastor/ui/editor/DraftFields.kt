@@ -141,6 +141,35 @@ object DraftFields {
         baseline = f["baseline"].orEmpty(), quirks = f["quirks"].orEmpty(), reactions = f["reactions"].orEmpty(),
     )
 
+    /** The target whose `rev` guards an edit: a unit is guarded by its scene; null — no rev of ours. */
+    fun revTarget(key: String): String? {
+        val p = parseTarget(key)
+        return when (p.kind) {
+            TargetKind.UNIT -> Targets.scene(p.chapterId, p.sceneId)
+            TargetKind.SCENE, TargetKind.PAGE, TargetKind.LOCATION -> key
+            else -> null
+        }
+    }
+
+    /** `rev` of a [revTarget] in GET /book; null — an older backend. */
+    fun bookRev(book: BookData, revKey: String): Int? {
+        val p = parseTarget(revKey)
+        return when (p.kind) {
+            TargetKind.SCENE -> findScene(book, p.chapterId, p.sceneId)?.rev
+            TargetKind.PAGE -> book.findPage(p.id)?.rev
+            TargetKind.LOCATION -> bookLocations(book)[p.id]?.rev
+            else -> null
+        }
+    }
+
+    /** «Сцену изменили в другом месте» — the string of a target refused with 409 rev_conflict. */
+    fun revConflictText(key: String): String = when (parseTarget(key).kind) {
+        TargetKind.UNIT, TargetKind.SCENE -> "draft_rev_scene"
+        TargetKind.PAGE -> "draft_rev_page"
+        TargetKind.LOCATION -> "draft_rev_location"
+        else -> "hero_rev_conflict"
+    }
+
     /**
      * What the server holds for a target; null — there is no such target any
      * more. A field absent from the map is empty on the server.
