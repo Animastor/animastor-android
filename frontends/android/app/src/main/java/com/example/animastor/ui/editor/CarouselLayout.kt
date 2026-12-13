@@ -11,12 +11,11 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The three cards of the editor: previous, current, next. Sizes follow the
- * pictures ([CarouselSizes]); a horizontal swipe moves the cards with the finger
+ * The three cards of the editor: previous, current, next, each in the middle of
+ * its slot ([CarouselSizes]); a horizontal swipe moves the cards with the finger
  * and steps along the tape ([CarouselSwipe]). Vertical movement belongs to the
  * page, the edges of the screen — to the system «Назад».
  */
@@ -30,6 +29,8 @@ class CarouselLayout @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
 
     private val density = resources.displayMetrics.density
     private val ratios = arrayOfNulls<Float>(3)
+    /** Between the middles of the slots, px. */
+    private var step = 0
     private var downX = 0f
     private var downY = 0f
     private var tracking = false
@@ -47,10 +48,14 @@ class CarouselLayout @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val sizes = CarouselSizes.of(width / density, viewport * CarouselSizes.MAX_PART / density, ratios.toList())
+        val window = resources.configuration
+        val wide = EditorLayout.isWide(window.screenWidthDp, window.screenHeightDp, window.smallestScreenWidthDp)
+        val row = CarouselSizes.of(width / density, viewport * CarouselSizes.MAX_PART / density, ratios.toList(),
+            CarouselSizes.part(window.screenWidthDp, wide), CarouselSizes.gap(window.screenWidthDp))
+        step = (row.step * density).roundToInt()
         var height = 0
         for (i in 0 until minOf(childCount, 3)) {
-            val (w, h) = sizes[i]
+            val (w, h) = row.cards[i]
             getChildAt(i).measure(
                 MeasureSpec.makeMeasureSpec((w * density).roundToInt(), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec((h * density).roundToInt(), MeasureSpec.EXACTLY),
@@ -62,13 +67,12 @@ class CarouselLayout @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         if (childCount < 3) return
-        val gap = (CarouselSizes.GAP * density).roundToInt()
-        val (prev, current, next) = List(3) { getChildAt(it) }
-        fun put(v: View, left: Int) { val top = (b - t - v.measuredHeight) / 2; v.layout(left, top, left + v.measuredWidth, top + v.measuredHeight) }
-        val left = (r - l - current.measuredWidth) / 2
-        put(current, left)
-        put(prev, left - gap - prev.measuredWidth)
-        put(next, left + current.measuredWidth + gap)
+        for (i in 0..2) {
+            val v = getChildAt(i)
+            val left = (r - l - v.measuredWidth) / 2 + (i - 1) * step
+            val top = (b - t - v.measuredHeight) / 2
+            v.layout(left, top, left + v.measuredWidth, top + v.measuredHeight)
+        }
     }
 
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
@@ -128,13 +132,10 @@ class CarouselLayout @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
         velocity?.addMovement(e)
         velocity?.computeCurrentVelocity(1)
         val card = getChildAt(1)
-        val step = CarouselSwipe.step((e.rawX - downX) / density, (velocity?.xVelocity ?: 0f) / density, card.width / density, hasPrev, hasNext)
+        val delta = CarouselSwipe.step((e.rawX - downX) / density, (velocity?.xVelocity ?: 0f) / density, card.width / density, hasPrev, hasNext)
         tracking = false
         swiping = false
-        if (step == 0) { settle(0f); return }
-        val to = getChildAt(1 + step)
-        val way = abs(to.left + to.width / 2f - card.left - card.width / 2f)
-        settle(-step * way) { onStep(step) }
+        if (delta == 0) settle(0f) else settle(-delta * step.toFloat()) { onStep(delta) }
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean = when (e.actionMasked) {

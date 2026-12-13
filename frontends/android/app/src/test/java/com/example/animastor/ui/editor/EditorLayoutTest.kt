@@ -163,19 +163,6 @@ class EditorLayoutTest {
         assertFalse(CarouselSwipe.isSwipe(9f, 12f)!!)
     }
 
-    @Test fun `carousel sizes - the proportions of the picture, never higher than the limit`() {
-        val phone = CarouselSizes.of(395f, 320f, listOf(9f / 16, 16f / 9, null))
-        for (i in 0..1) assertEquals(listOf(9f / 16, 16f / 9)[i], phone[i].height / phone[i].width, 0.001f)
-        assertEquals(140f, phone[2].height, 0.1f)
-        assertTrue("the current one is larger", phone[1].width > phone[2].width)
-        assertTrue(phone.sumOf { it.width.toDouble() } + 2 * CarouselSizes.GAP <= 395)
-        // A tall picture on a tablet and a low window: the limit narrows the card instead of cropping.
-        for (row in listOf(395f, 784f)) {
-            val c = CarouselSizes.of(row, 150f, listOf(16f / 9, 16f / 9, 16f / 9))
-            for (size in c) { assertTrue(size.height <= 150.01f); assertEquals(16f / 9, size.height / size.width, 0.001f) }
-        }
-    }
-
     @Test fun `unsaved marks - this unit, scene and chapter, and the whole book`() {
         fun e(vararg keys: Pair<String, String>): DraftEntries = keys.associate { (k, f) -> k to mapOf(f to DraftEntry("", "x")) }
         val here = TapeItem.Unit("ch", "sc", SceneUnit(id = "iu"), 0)

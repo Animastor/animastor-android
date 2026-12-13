@@ -157,31 +157,49 @@ object EditorLayout {
     }
 }
 
-/** The cards of the carousel in dp: the pictures are never cropped, none is higher than [MAX_PART] of the screen. */
+/**
+ * The cards of the carousel in dp: three slots of fixed width, the middle one wider, so the current card is
+ * always in the middle. A card lies in its slot in the proportions of its picture, never cropped; without a
+ * picture it is 3:4. Web twin: .edit-carousel in styles/base.css.
+ */
 object CarouselSizes {
+    /** The current card is not higher than this share of the screen. */
     const val MAX_PART = 0.4f
-    /** Between the cards. */
-    const val GAP = 16f
-    private const val WIDE = 600f
-    private const val NO_PICTURE = 140f
+    /** Height / width of a card without a picture. */
+    private const val NO_PICTURE = 4f / 3
+    /** A neighbour: at most this share of the width of the current card, and with a picture — of its height. */
+    private const val SMALLER = 0.8f
+    private const val TABLET_FROM = 600
+    private const val INSET = 8f
 
     data class Size(val width: Float, val height: Float)
 
+    /** [slot] — the width of a side slot, [middle] — of the slot of the current card. */
+    data class Row(val slot: Float, val middle: Float, val gap: Float, val cards: List<Size>) {
+        /** From the middle of the current card to the middle of a neighbour. */
+        val step: Float get() = middle / 2 + gap + slot / 2
+    }
+
+    /** How many times the middle slot is wider than a side one; the window in dp, [wide] — [EditorLayout.isWide]. */
+    fun part(windowWidth: Int, wide: Boolean): Float = if (wide) 2.2f else if (windowWidth >= TABLET_FROM) 2.5f else 1.8f
+
+    fun gap(windowWidth: Int): Float = if (windowWidth >= TABLET_FROM) 16f else 12f
+
     /** [ratios] — height / width of the previous, current and next picture; null — there is none. */
-    fun of(row: Float, maxHeight: Float, ratios: List<Float?>): List<Size> {
-        fun fit(width: Float, limit: Float, ratio: Float?, blank: Float): Size = when {
-            ratio == null || ratio <= 0f -> Size(width, minOf(blank, limit))
-            width * ratio <= limit -> Size(width, width * ratio)
-            else -> Size(limit / ratio, limit)
+    fun of(row: Float, maxHeight: Float, ratios: List<Float?>, part: Float, gap: Float): Row {
+        val slot = ((row - INSET - 2 * gap) / (2 + part)).coerceAtLeast(1f)
+        fun known(ratio: Float?) = ratio?.takeIf { it > 0f }
+        val shape = known(ratios[1]) ?: NO_PICTURE
+        val width = minOf(slot * part, maxHeight / shape)
+        val current = Size(width, width * shape)
+        fun side(ratio: Float?): Size {
+            val r = known(ratio) ?: NO_PICTURE
+            // Paper keeps the height: its text has to be read.
+            val high = if (known(ratio) == null) current.height else current.height * SMALLER
+            val w = minOf(slot, current.width * SMALLER, high / r)
+            return Size(w, w * r)
         }
-        // On a phone 1 : 1.2 : 1; on a wide screen the current card takes the height it may.
-        val wide = row >= WIDE
-        val room = (row * 0.94f - 2 * GAP).coerceAtLeast(1f)
-        val current = if (wide) fit(row - 208f, maxHeight, ratios[1], minOf(maxHeight, 384f)).let { if (ratios[1] == null) it.copy(width = minOf(it.width, maxHeight * 1.5f)) else it }
-        else fit(room * 1.2f / 3.2f, maxHeight, ratios[1], NO_PICTURE)
-        val side = if (wide) (room - current.width) / 2 else room / 3.2f
-        fun side(ratio: Float?) = fit(side, if (wide) current.height else maxHeight, ratio, NO_PICTURE)
-        return listOf(side(ratios[0]), current, side(ratios[2]))
+        return Row(slot, slot * part, gap, listOf(side(ratios[0]), current, side(ratios[2])))
     }
 }
 
