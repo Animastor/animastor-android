@@ -529,7 +529,7 @@ class HeroCardDialog(
         }
 
     /** A stale reference is shown muted (IMAGE_REFERENCES.md §7.1); the file itself stays. */
-    private fun <T : View> T.muted(stale: Boolean): T = apply { if (stale) alpha = 0.45f }
+    private fun <T : View> T.muted(stale: Boolean): T = apply { if (stale) { if (this is ImageView) mute() else alpha = 0.45f } }
 
     /** The portrait strip: base + every look, square crops, state and «как базовый» (Р10). */
     private fun portraitStrip(hero: Hero): View {

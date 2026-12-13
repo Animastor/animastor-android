@@ -3,6 +3,8 @@ package com.example.animastor.ui.heroes
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
 import android.util.LruCache
@@ -39,6 +41,12 @@ internal fun faceThumb(ctx: Context, bytes: ByteArray): Bitmap {
     return if (side > max) Bitmap.createScaledBitmap(crop, max, max, true) else crop
 }
 
+/** A stale picture (IMAGE_REFERENCES.md §7.1), web `.hero-ref-stale`: opacity 0.45, grayscale 0.7. */
+internal fun ImageView.mute() {
+    alpha = 0.45f
+    colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.3f) })
+}
+
 internal fun heroMonogramView(ctx: Context, hero: Hero, size: Int, textSp: Float): TextView = TextView(ctx).apply {
     val kind = HeroModel.heroKind(hero)
     text = if (kind == HeroModel.HeroKind.NARRATOR) "🔊" else HeroModel.heroMonogram(hero)
@@ -68,19 +76,19 @@ internal class HeroPortraitView(ctx: Context, hero: Hero, size: Int, load: LoadP
             override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
         }
     }
-    private val mono = heroMonogramView(ctx, hero, size, 11f)
+    private val mono = heroMonogramView(ctx, hero, size, size * 0.4f)
 
     init {
         val px = ctx.dp(size)
         layoutParams = LinearLayout.LayoutParams(px, px)
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS // the chip says the name
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS // the chip and the tile say the name
         addView(mono, LayoutParams(px, px))
         addView(picture, LayoutParams(px, px))
         val index = HeroModel.portraitIndex(hero)
         val ref = hero.image_refs?.getOrNull(index)
         val sha = HeroCardLogic.shownSha(ref, ref?.state)
         if (sha != null) {
-            if (ref?.state == "outdated") picture.alpha = 0.45f
+            if (ref?.state == "outdated") picture.mute()
             val ready = faceThumbs.get(sha)
             if (ready != null) show(ready) else whileAttached {
                 try {

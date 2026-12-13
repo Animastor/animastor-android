@@ -1243,7 +1243,9 @@
     <string name="shot_environment">Обстановка</string>
     <string name="shot_reaction">Реакция</string>
     <string name="full_text_manual">Текст озвучки правился вручную и отличается от текста модулей.</string>
+    <string name="full_text_manual_short">Текст озвучки правился вручную</string>
     <string name="full_text_rebuild">Пересобрать из модулей</string>
+    <string name="full_text_rebuild_short">Пересобрать</string>
     <string name="full_text_rebuild_confirm">Собрать текст озвучки сцены заново из текстов модулей? Ручная правка текста озвучки будет заменена.</string>
     <string name="full_text_save_first">Правка текста ещё не сохранена.</string>
     <string name="full_text_no_unit_text">У всех модулей сцены пустой текст — текст озвучки оставлен как есть.</string>

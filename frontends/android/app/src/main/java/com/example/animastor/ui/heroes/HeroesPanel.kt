@@ -19,7 +19,7 @@ import com.google.android.material.color.MaterialColors
 // Web twin: features/heroes/HeroesPanel.tsx. The tab replaces «Персонажи» /
 // «Голоса» / «Поведение»: one hero = one tile = one card. Building the grid
 // calls NO API (HeroesPanel.test.tsx «opening the grid calls no API at all»):
-// it only reads the GET /book data it is given. Broken hero files (blocking
+// it only reads the GET /book data it is given and the portrait files. Broken hero files (blocking
 // hero_issues) are their own tiles with «delete file».
 
 object HeroesPanel {
@@ -29,6 +29,7 @@ object HeroesPanel {
         parent: ViewGroup,
         heroes: List<Hero>,
         issues: List<HeroIssue>,
+        portrait: LoadPortrait,
         onOpen: (Hero) -> Unit,
         onAdd: () -> Unit,
         onDeleteBroken: (HeroIssue) -> Unit,
@@ -39,7 +40,7 @@ object HeroesPanel {
             root.addView(hint(ctx, ctx.heroStr("heroes_empty")).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(8)) })
         }
         val tiles = mutableListOf<View>()
-        heroes.forEach { h -> tiles += heroTile(ctx, h) { onOpen(h) } }
+        heroes.forEach { h -> tiles += heroTile(ctx, h, portrait) { onOpen(h) } }
         broken.forEach { issue -> tiles += brokenTile(ctx, issue, onDeleteBroken) }
         tiles += addTile(ctx, onAdd)
         tiles.chunked(2).forEach { pair ->
@@ -85,10 +86,10 @@ object HeroesPanel {
         return card to body
     }
 
-    private fun heroTile(ctx: Context, hero: Hero, onOpen: () -> Unit): View {
+    private fun heroTile(ctx: Context, hero: Hero, portrait: LoadPortrait, onOpen: () -> Unit): View {
         val (card, body) = tileCard(ctx)
         val kind = HeroModel.heroKind(hero)
-        body.addView(heroMonogramView(ctx, hero, 56, 22f).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = ctx.dp(6) })
+        body.addView(HeroPortraitView(ctx, hero, 56, portrait).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = ctx.dp(6) })
         val name = (hero.name ?: "").trim().ifEmpty { if (HeroModel.isNarrator(hero)) ctx.heroStr("hero_kind_narrator") else hero.id }
         body.addView(label(ctx, name, 15f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 2 })
         val role = (hero.role ?: "").trim().takeIf { it.isNotEmpty() && kind != HeroModel.HeroKind.NARRATOR }

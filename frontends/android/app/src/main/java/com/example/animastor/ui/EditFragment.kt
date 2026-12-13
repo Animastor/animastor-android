@@ -486,6 +486,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         b.updateNotice.visibility = View.GONE
         b.emptyState.visibility = View.VISIBLE
         b.contentFrame.removeAllViews()
+        b.chipsFrame.removeAllViews()
         b.cardMenuButton.visibility = View.GONE
         b.prevUnitCard.visibility = View.INVISIBLE
         b.currentUnitCard.visibility = View.INVISIBLE
@@ -1615,11 +1616,17 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         shownKey = key
     }
 
-    /** Under the carousel: the quick block and the chips of the frame (§4); the buttons follow the element. */
+    /** The face of a hero for a chip and a tile of the grid. */
+    private suspend fun loadPortrait(hero: String, index: Int): ByteArray =
+        viewModel.repository.heroes.imageRefFile(viewModel.bookId, hero, index)
+
+    /** The chips of the frame right under the carousel and the quick block under the track (§2, §4); the buttons follow the element. */
     private fun buildContent() {
         val b = binding ?: return
         val frame = b.contentFrame
         frame.removeAllViews()
+        b.chipsFrame.removeAllViews()
+        b.chipsFrame.isVisible = false
         val ready = unsupportedBook == null && bookData != null
         b.draftStatus.isVisible = ready
         b.railFrame.isVisible = ready && !keyboardOpen()
@@ -1638,14 +1645,14 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                     unit == null -> QuickBlock.noUnits(ctx) { showAddStructureDialog(StructureKind.UNIT) }
                     // Without an id the fields would land in the scene.
                     unitId == null -> readOnlyCard(ctx, getString(R.string.field_prompt), unit.image?.prompt.orEmpty())
-                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId), fullTextNotice(ctx, item.chapterId, scene))
+                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId), fullTextNotice(ctx, item.chapterId, scene, compact = true))
                 })
                 QuickBlock.chips(ctx, book, scene, unit,
-                    portrait = { hero, index -> viewModel.repository.heroes.imageRefFile(viewModel.bookId, hero, index) },
+                    portrait = ::loadPortrait,
                     onHero = { openScreen(BookScreen.Hero(it)) },
                     onLocation = { openScreen(BookScreen.Location(it)) },
                     onProblem = { openSheet(EditorPlace.SCENE) },
-                )?.let { frame.addView(it) }
+                )?.let { b.chipsFrame.addView(it); b.chipsFrame.isVisible = true }
             }
             null -> {}
         }
@@ -1737,14 +1744,14 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     }
 
     /** «Текст озвучки правился вручную…» — only when the server says that the texts differ (§6.6). */
-    private fun fullTextNotice(ctx: Context, chapterId: String, scene: Scene): View? {
+    private fun fullTextNotice(ctx: Context, chapterId: String, scene: Scene, compact: Boolean = false): View? {
         val sceneId = scene.scene_id ?: return null
         // true, null (a dialogue scene) and absent (an older backend) → nothing to offer
         if (scene.full_text_in_sync != false) return null
         val bookId = viewModel.bookId
         return FullTextNotice(ctx, editor, chapterId, sceneId, lifecycleScope,
             rebuild = { viewModel.repository.rebuildFullText(bookId, chapterId, sceneId) },
-            onChanged = { reloadEntityTable(); viewModel.markUnsavedChanges() })
+            onChanged = { reloadEntityTable(); viewModel.markUnsavedChanges() }, compact = compact)
     }
 
     /** The header of the «Модуль» sheet: «Модуль {idx}/{total} • {dur} с» — the duration is
@@ -1792,6 +1799,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val bd = bookData ?: return
         HeroesPanel.build(
             ctx, parent, bd.heroList(), bd.heroIssues(),
+            portrait = ::loadPortrait,
             onOpen = { openScreen(BookScreen.Hero(it.id)) },
             onAdd = { showAddHeroDialog() },
             onDeleteBroken = { confirmDeleteBroken(it) },

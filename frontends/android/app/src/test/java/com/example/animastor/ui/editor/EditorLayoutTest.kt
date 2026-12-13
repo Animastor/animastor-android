@@ -76,6 +76,35 @@ class EditorLayoutTest {
         assertEquals("u", Gson().fromJson("""{"id":"u","state":[1]}""", SceneUnit::class.java).id)
     }
 
+    @Test fun `chips - the narrator is never shown, neither from the state nor from the scene`() {
+        val heroes = listOf(Hero(id = "narrator", role = "narrator"), Hero(id = "yura"), Hero(id = "storyteller", role = "narrator"))
+        val scene = Scene(participants = listOf("narrator", "yura", "storyteller"))
+        fun chips(state: String?, book: List<Hero> = heroes) = EditorLayout.chipHeroIds(SceneUnit(state = state?.let(JsonParser::parseString)), scene, book)
+        assertEquals(listOf("yura"), chips(null))
+        assertEquals(listOf("yura"), chips("""{"narrator":"a","yura":"b","storyteller":"c"}"""))
+        assertEquals("the frame of the server, not the whole scene", emptyList<String>(), chips("""{"narrator":"a"}"""))
+        assertEquals("no narrator.json: the id is enough", listOf("yura", "storyteller"), chips(null, emptyList()))
+    }
+
+    @Test fun `an opened row has only its name and field, the notice is one short line`() {
+        for (marked in listOf(true, false)) for (limited in listOf(true, false))
+            assertEquals(emptySet<EditorLayout.RowPart>(), EditorLayout.rowParts(open = true, marked = marked, limited = limited))
+        assertEquals(EditorLayout.RowPart.values().toSet(), EditorLayout.rowParts(open = false, marked = true, limited = true))
+        assertEquals(setOf(EditorLayout.RowPart.PREVIEW), EditorLayout.rowParts(open = false, marked = false, limited = false))
+        assertEquals(listOf("full_text_manual_short", "full_text_save_first"), listOf(false, true).map(EditorLayout::noticeText))
+    }
+
+    @Test fun `the preview is cut without double punctuation`() {
+        fun cut(text: String, n: Int) = EditorLayout.cutPreview(text) { it.length <= n }
+        assertEquals("Никого.", cut("Никого.", 7))
+        assertEquals("Никого…", cut("Никого. Тихо.", 8))
+        assertEquals("Никого…", cut("Никого.\nТихо.", 8))
+        for (end in listOf(",", "!", "?!", "…", " —", ":", "...")) assertEquals("Фонарь…", cut("Фонарь$end и снег идёт", 7 + end.length))
+        assertEquals("Фон…", cut("Фонарь", 4))
+        assertEquals("…", EditorLayout.cutPreview("Фонарь") { false })
+        assertEquals("a surrogate pair is not split", "а…", cut("а\uD83D\uDE00бв", 3))
+    }
+
     @Test fun `swipe - threshold, flick, edge of the tape and of the screen`() {
         fun step(dx: Float, speed: Float = 0f, prev: Boolean = true, next: Boolean = true) = CarouselSwipe.step(dx, speed, 200f, prev, next)
         assertEquals(listOf(0, 1, -1), listOf(step(-49f), step(-50f), step(50f)))

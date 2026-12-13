@@ -71,7 +71,7 @@ private class QuickRow(
     private val body: () -> View,
 ) : LinearLayout(ctx) {
     private val name = draftLabels(ctx).fieldLabel(target, field)
-    private val text = label(ctx, "", 14f).apply { maxLines = previewLines; ellipsize = TextUtils.TruncateAt.END; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
+    private val text = PreviewText(ctx, previewLines).apply { textSize = 14f; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
     private val counter = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val note = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val dot = unsavedDot(ctx)
@@ -104,18 +104,21 @@ private class QuickRow(
         if (store.book.value == null) return
         val value = store.fieldValue(target, field)
         val shown = preview(value)
-        text.text = shown.ifEmpty { context.heroStr("quick_empty") }
-        text.setTextColor(context.themed(if (shown.isEmpty()) MUTED else ON_SURFACE))
-        counter.isVisible = limit != null && editor.quickField.value != field // the open input has its own
-        if (limit != null) counter.text = "${value.length}/$limit"
+        val now = editor.quickField.value == field
         val noted = mark()
+        // Open: the input under it shows the text, its counter and the negative.
+        val parts = EditorLayout.rowParts(now, marked = noted != null, limited = limit != null)
+        text.isVisible = EditorLayout.RowPart.PREVIEW in parts
+        text.full = shown.ifEmpty { context.heroStr("quick_empty") }
+        text.setTextColor(context.themed(if (shown.isEmpty()) MUTED else ON_SURFACE))
+        counter.isVisible = EditorLayout.RowPart.COUNTER in parts
+        if (limit != null) counter.text = "${value.length}/$limit"
         note.text = noted.orEmpty()
-        note.isVisible = noted != null && editor.quickField.value != field
+        note.isVisible = EditorLayout.RowPart.MARK in parts
         val unsaved = store.entryOf(target, field) != null
         dot.isVisible = unsaved
         title.setTextColor(context.themed(if (editor.issueOf(target, field) != null) com.google.android.material.R.attr.colorError else ACCENT))
-        head.contentDescription = listOfNotNull(name, text.text, noted, if (unsaved) context.heroStr("quick_unsaved_field") else null).joinToString(", ")
-        val now = editor.quickField.value == field
+        head.contentDescription = listOfNotNull(name, text.full.takeUnless { now }, noted.takeUnless { now }, if (unsaved) context.heroStr("quick_unsaved_field") else null).joinToString(", ")
         if (now == open) return
         open = now
         if (now) place.addView(body()) else place.removeAllViews()
@@ -256,11 +259,11 @@ internal object QuickBlock {
 
     /** Heroes, then the location, in one scrolled line; they only open cards. [onProblem] — something is not in the book. */
     fun chips(ctx: Context, book: BookData, scene: Scene, unit: SceneUnit?, portrait: LoadPortrait, onHero: (String) -> Unit, onLocation: (String) -> Unit, onProblem: () -> Unit): View? {
-        val ids = EditorLayout.frameHeroIds(unit, scene)
         val place = scene.location?.id?.takeIf { it.isNotEmpty() }
+        val heroes = book.heroList()
+        val ids = EditorLayout.chipHeroIds(unit, scene, heroes)
         if (ids.isEmpty() && place == null) return null
         val line = row(ctx)
-        val heroes = book.heroList()
         for (id in ids) {
             val hero = HeroModel.findHero(heroes, id)
             val face = hero?.let { HeroPortraitView(ctx, it, 28, portrait) } ?: mark(ctx, "!", warning = true)
