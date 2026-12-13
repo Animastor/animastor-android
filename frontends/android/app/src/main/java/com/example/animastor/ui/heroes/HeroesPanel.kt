@@ -53,7 +53,8 @@ object HeroesPanel {
                 }
                 r.addView(tile)
             }
-            if (pair.size == 1) r.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f).also { it.marginStart = ctx.dp(4) } })
+            // The filler fills the row too: a fixed height would become the height of a lone tile.
+            if (pair.size == 1) r.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).also { it.marginStart = ctx.dp(4) } })
             root.addView(r)
         }
         parent.addView(root)

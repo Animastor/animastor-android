@@ -162,7 +162,6 @@
     <string name="field_voice">голос</string>
     <string name="field_full_text">полный текст</string>
     <!-- Добавление/удаление сущностей (вкладки редактора — персонажи/локации/голоса) -->
-    <string name="entity_add">Добавить</string>
     <string name="entity_delete">Удалить</string>
     <string name="entity_id">ID</string>
     <string name="entity_id_hint">Пусто или свободная форма — ID сформируется из имени (транслитерация на сервере)</string>
@@ -907,7 +906,6 @@
     <string name="hero_kind_narrator">Диктор</string>
     <string name="hero_kind_character">Герой</string>
     <string name="hero_kind_voice_only">Только голос</string>
-    <string name="hero_back">К героям</string>
     <string name="hero_cancel">Отмена</string>
     <string name="hero_delete">Удалить героя</string>
     <string name="hero_delete_title">Удалить героя?</string>

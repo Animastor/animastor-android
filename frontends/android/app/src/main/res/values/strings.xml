@@ -417,7 +417,6 @@
     <string name="field_full_text">full text</string>
 
     <!-- Entity add/delete (Editor tables — characters / locations / voices) -->
-    <string name="entity_add">Add</string>
     <string name="entity_delete">Delete</string>
     <string name="entity_id">ID</string>
     <string name="entity_id_hint">Leave empty or enter free-form — the ID is derived from the name (transliterated on the server)</string>
@@ -947,7 +946,6 @@
     <string name="hero_kind_narrator">Narrator</string>
     <string name="hero_kind_character">Character</string>
     <string name="hero_kind_voice_only">Voice only</string>
-    <string name="hero_back">Heroes</string>
     <string name="hero_cancel">Cancel</string>
     <string name="hero_delete">Delete hero</string>
     <string name="hero_delete_title">Delete hero?</string>

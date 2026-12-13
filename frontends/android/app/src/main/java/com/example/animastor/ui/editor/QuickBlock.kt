@@ -100,7 +100,7 @@ private class QuickRow(
         val shown = preview(value)
         text.text = shown.ifEmpty { context.heroStr("quick_empty") }
         text.setTextColor(context.themed(if (shown.isEmpty()) MUTED else ON_SURFACE))
-        counter.isVisible = limit != null
+        counter.isVisible = limit != null && editor.quickField.value != field // the open input has its own
         if (limit != null) counter.text = "${value.length}/$limit"
         val unsaved = store.entryOf(target, field) != null
         dot.isVisible = unsaved

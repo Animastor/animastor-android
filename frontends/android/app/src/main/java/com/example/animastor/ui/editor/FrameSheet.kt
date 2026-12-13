@@ -1,6 +1,7 @@
 package com.example.animastor.ui.editor
 
 import android.content.DialogInterface
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -20,6 +21,7 @@ import com.example.animastor.ui.heroes.textButton
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.google.android.material.color.MaterialColors
 
 /**
  * What a button of the «кадр» group opens (EDITOR_LAYOUT_V2.md §7.1): at most
@@ -77,6 +79,8 @@ class FrameSheet : BottomSheetDialogFragment() {
         val sheet = dialog as? BottomSheetDialog ?: return
         @Suppress("DEPRECATION") // below Android 15 the window makes room for the keyboard itself
         sheet.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.backgroundTintList =
+            ColorStateList.valueOf(MaterialColors.getColor(requireContext(), com.google.android.material.R.attr.colorSurface, 0))
         sheet.behavior.apply {
             maxHeight = (resources.displayMetrics.heightPixels * MAX_HEIGHT).toInt()
             skipCollapsed = true
