@@ -337,7 +337,6 @@
     <string name="edit_collapse">Collapse</string>
     <string name="edit_close">Close</string>
     <string name="edit_section_audio">Audio</string>
-    <string name="edit_section_image">Image</string>
     <string name="edit_section_video">Video</string>
 
     <!-- Edit Scene Section Labels -->
@@ -1268,6 +1267,8 @@
     <string name="quick_more">More</string>
     <string name="quick_done">Done</string>
     <string name="quick_empty">Not set</string>
+    <string name="quick_negative">Negative</string>
+    <string name="quick_negative_mark">+ negative</string>
     <string name="quick_unsaved_field">Not saved</string>
     <string name="quick_heroes">Heroes in this frame</string>
     <string name="quick_location">Location</string>

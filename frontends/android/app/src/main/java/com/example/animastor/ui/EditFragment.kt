@@ -1550,7 +1550,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             if (place.group == EditorPlace.Group.FRAME) openSheet(place) else {
                 frameSheet()?.dismissAllowingStateLoss()
                 if (place == EditorPlace.MORE) editor.quickMore.value = true
-                editor.quickField.value = field
+                editor.quickField.value = EditorLayout.QUICK_ROW_OF[field] ?: field
             }
         }
         editor.pendingPlace = EditorViewModel.PendingPlace(key, field)
@@ -1638,9 +1638,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                     unit == null -> QuickBlock.noUnits(ctx) { showAddStructureDialog(StructureKind.UNIT) }
                     // Without an id the fields would land in the scene.
                     unitId == null -> readOnlyCard(ctx, getString(R.string.field_prompt), unit.image?.prompt.orEmpty())
-                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId))
+                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId), fullTextNotice(ctx, item.chapterId, scene))
                 })
                 QuickBlock.chips(ctx, book, scene, unit,
+                    portrait = { hero, index -> viewModel.repository.heroes.imageRefFile(viewModel.bookId, hero, index) },
                     onHero = { openScreen(BookScreen.Hero(it)) },
                     onLocation = { openScreen(BookScreen.Location(it)) },
                     onProblem = { openSheet(EditorPlace.SCENE) },
@@ -1726,17 +1727,11 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         // type is translated (user asked: "type" → "тип"/"type")
         ll.addView(readOnlyCard(ctx, "id", u.id ?: ""))
         ll.addView(readOnlyCard(ctx, getString(R.string.field_type), u.type ?: ""))
-        // text is editable
         val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
         val target = Targets.unit(chId, sc.scene_id ?: return, u.id ?: return)
-        ll.addView(draftCard(ctx, editor, target, "text", multiline = true))
-        fullTextNotice(ctx, chId, sc)?.let { ll.addView(it) }
-
-        // The prompt, the action and the shot are in the quick block only (П2).
+        // П2: the text, the prompts, the action and the shot are in the quick block only.
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
-        listOf("audio.speaker", "audio.text").forEach { ll.addView(draftCard(ctx, editor, target, it)) }
-        ll.addView(sectionLabel(ctx, getString(R.string.edit_section_image)))
-        ll.addView(draftCard(ctx, editor, target, "image.negative"))
+        EditorLayout.UNIT_SHEET_FIELDS.forEach { ll.addView(draftCard(ctx, editor, target, it)) }
 
         parent.addView(ll)
     }

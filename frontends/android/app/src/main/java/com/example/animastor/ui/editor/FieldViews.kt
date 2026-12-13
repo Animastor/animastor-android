@@ -52,8 +52,10 @@ internal fun draftCard(
     /** false — the row above already names the field. */
     named: Boolean = true,
     inputType: Int? = null,
+    /** Another name of the field in this place. */
+    label: String? = null,
 ): View = column(ctx).apply {
-    val name = draftLabels(ctx).fieldLabel(target, field)
+    val name = label ?: draftLabels(ctx).fieldLabel(target, field)
     val til = outlined(ctx, name.takeIf { named })
     // Backend-served frame-prompt limit: typing stops at it (the server rejects over-limit saves).
     if (maxLength != null) { til.isCounterEnabled = true; til.counterMaxLength = maxLength }

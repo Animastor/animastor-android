@@ -85,27 +85,10 @@ object HeroesPanel {
         return card to body
     }
 
-    private fun monogram(ctx: Context, text: String, kind: HeroModel.HeroKind): TextView = TextView(ctx).apply {
-        this.text = text
-        textSize = 22f
-        gravity = Gravity.CENTER
-        val bg = when (kind) {
-            HeroModel.HeroKind.NARRATOR -> com.google.android.material.R.attr.colorTertiaryContainer
-            HeroModel.HeroKind.VOICE_ONLY -> com.google.android.material.R.attr.colorSecondaryContainer
-            HeroModel.HeroKind.CHARACTER -> com.google.android.material.R.attr.colorPrimaryContainer
-        }
-        background = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(MaterialColors.getColor(ctx, bg, 0xFFDDDDDD.toInt()))
-        }
-        val sz = ctx.dp(56)
-        layoutParams = LinearLayout.LayoutParams(sz, sz).also { it.bottomMargin = ctx.dp(6) }
-    }
-
     private fun heroTile(ctx: Context, hero: Hero, onOpen: () -> Unit): View {
         val (card, body) = tileCard(ctx)
         val kind = HeroModel.heroKind(hero)
-        body.addView(monogram(ctx, if (kind == HeroModel.HeroKind.NARRATOR) "🔊" else HeroModel.heroMonogram(hero), kind))
+        body.addView(heroMonogramView(ctx, hero, 56, 22f).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = ctx.dp(6) })
         val name = (hero.name ?: "").trim().ifEmpty { if (HeroModel.isNarrator(hero)) ctx.heroStr("hero_kind_narrator") else hero.id }
         body.addView(label(ctx, name, 15f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 2 })
         val role = (hero.role ?: "").trim().takeIf { it.isNotEmpty() && kind != HeroModel.HeroKind.NARRATOR }
