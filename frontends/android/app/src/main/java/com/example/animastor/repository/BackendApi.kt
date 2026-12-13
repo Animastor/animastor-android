@@ -137,6 +137,14 @@ interface BackendApi {
         @Path("chapterId") chapterId: String
     ): RebuildTitlePageResponse
 
+    /** Voice text of a narration scene from its unit texts (EDITOR_LAYOUT_V2.md §6.6). */
+    @POST("/api/v1/book/{bookId}/chapters/{chapterId}/scenes/{sceneId}/full-text/rebuild")
+    suspend fun rebuildFullText(
+        @Path("bookId") bookId: String,
+        @Path("chapterId") chapterId: String,
+        @Path("sceneId") sceneId: String
+    ): GenericResponse
+
     @PUT("/api/v1/book/{bookId}")
     suspend fun updateBook(
         @Path("bookId") bookId: String,

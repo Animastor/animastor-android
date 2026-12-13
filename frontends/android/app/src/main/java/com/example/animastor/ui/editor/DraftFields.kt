@@ -185,6 +185,13 @@ object DraftFields {
         }
     }
 
+    /** Unsaved unit texts or the voice text of the scene: a rebuild would take the older ones (§6.6). */
+    fun hasUnsavedVoiceText(entries: DraftEntries, chapterId: String, sceneId: String): Boolean = entries.any { (key, fields) ->
+        val p = parseTarget(key)
+        p.chapterId == chapterId && p.sceneId == sceneId &&
+            (p.kind == TargetKind.UNIT && "text" in fields || p.kind == TargetKind.SCENE && "audio.full_text" in fields)
+    }
+
     /** The draft targets that go together with a deleted chapter / scene / unit (web structureTarget.ts). */
     fun structureTargets(book: BookData?, kind: SceneSave.Kind, chapterId: String, sceneId: String?, unitId: String?): (String) -> Boolean {
         val titlePage = if (kind == SceneSave.Kind.CHAPTER) findChapter(book, chapterId)?.title_page?.page_id?.takeIf { it.isNotEmpty() } else null

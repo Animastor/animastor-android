@@ -61,4 +61,51 @@ class EditorLayoutTest {
         assertTrue(CarouselSwipe.isSwipe(9f, 3f)!!)
         assertFalse(CarouselSwipe.isSwipe(9f, 12f)!!)
     }
+
+    @Test fun `carousel sizes - the proportions of the picture, never higher than the limit`() {
+        val phone = CarouselSizes.of(395f, 320f, listOf(9f / 16, 16f / 9, null))
+        for (i in 0..1) assertEquals(listOf(9f / 16, 16f / 9)[i], phone[i].height / phone[i].width, 0.001f)
+        assertEquals(140f, phone[2].height, 0.1f)
+        assertTrue("the current one is larger", phone[1].width > phone[2].width)
+        assertTrue(phone.sumOf { it.width.toDouble() } + 2 * CarouselSizes.GAP <= 395)
+        // A tall picture on a tablet and a low window: the limit narrows the card instead of cropping.
+        for (row in listOf(395f, 784f)) {
+            val c = CarouselSizes.of(row, 150f, listOf(16f / 9, 16f / 9, 16f / 9))
+            for (size in c) { assertTrue(size.height <= 150.01f); assertEquals(16f / 9, size.height / size.width, 0.001f) }
+        }
+    }
+
+    @Test fun `unsaved marks - this unit, scene and chapter, and the whole book`() {
+        fun e(vararg keys: Pair<String, String>): DraftEntries = keys.associate { (k, f) -> k to mapOf(f to DraftEntry("", "x")) }
+        val here = TapeItem.Unit("ch", "sc", SceneUnit(id = "iu"), 0)
+        assertEquals(setOf(EditorPlace.UNIT, EditorPlace.AUDIO, EditorPlace.CHAPTER, EditorPlace.HEROES), EditorLayout.unsavedPlaces(
+            e(Targets.unit("ch", "sc", "iu") to "text", Targets.scene("ch", "sc") to "audio.voice", Targets.chapter("ch") to "title", Targets.hero("yura") to "name"), here))
+        assertEquals(setOf(EditorPlace.BOOK, EditorPlace.LOCATIONS), EditorLayout.unsavedPlaces(
+            e(Targets.unit("ch", "sc", "other") to "text", Targets.scene("ch", "s2") to "type", Targets.BOOK to "title", Targets.location("park") to "name"), here))
+    }
+
+    @Test fun `neighbour after a delete`() {
+        val was = listOf("a", "b", "c")
+        assertEquals(1, EditorLayout.neighbour(listOf("a", "c"), "b", was)) // what took its place
+        assertEquals(1, EditorLayout.neighbour(listOf("a", "b"), "c", was)) // the last one
+        assertEquals(2, EditorLayout.neighbour(was, "c", was))
+        assertEquals(0, EditorLayout.neighbour(emptyList(), "c", was))
+    }
+
+    @Test fun `rebuild of the voice text waits for unsaved texts of its scene only`() {
+        fun e(key: String, field: String): DraftEntries = mapOf(key to mapOf(field to DraftEntry("", "x")))
+        fun unsaved(entries: DraftEntries) = DraftFields.hasUnsavedVoiceText(entries, "ch", "sc")
+        assertTrue(unsaved(e(Targets.unit("ch", "sc", "iu"), "text")))
+        assertTrue(unsaved(e(Targets.scene("ch", "sc"), "audio.full_text")))
+        assertFalse(unsaved(e(Targets.unit("ch", "sc", "iu"), "image.prompt")))
+        assertFalse(unsaved(e(Targets.unit("ch", "s2", "iu"), "text")))
+    }
+
+    @Test fun `the sign of the draft - four states`() {
+        val failed = SaveReport(network = true, total = 1)
+        assertEquals(DraftSign.BUSY, draftSign(1, true, failed))
+        assertEquals(DraftSign.ERROR, draftSign(1, false, failed))
+        assertEquals(DraftSign.DIRTY, draftSign(1, false, null))
+        assertEquals(DraftSign.SAVED, draftSign(0, false, failed))
+    }
 }

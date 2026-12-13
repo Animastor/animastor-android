@@ -51,6 +51,23 @@ object EditorLayout {
         else -> EditorPlace.BOOK
     }
 
+    /** The buttons with unsaved edits inside: of THIS unit, scene and chapter, and of the whole book. */
+    fun unsavedPlaces(entries: DraftEntries, item: TapeItem?): Set<EditorPlace> {
+        val own = (item as? TapeItem.Unit)?.let {
+            listOf(Targets.chapter(it.chapterId), Targets.scene(it.chapterId, it.sceneId), Targets.unit(it.chapterId, it.sceneId, it.unit?.id.orEmpty()))
+        }.orEmpty()
+        return entries.flatMapTo(mutableSetOf()) { (key, fields) ->
+            val place = fields.keys.map { placeOf(key, it) }
+            if (key in own) place else place.filter { it.group == EditorPlace.Group.BOOK }
+        }
+    }
+
+    /** After a delete: the index of [id] in [now], else of what stands where it [was], else of the last one. */
+    fun neighbour(now: List<String?>, id: String?, was: List<String?>): Int {
+        val at = now.indexOf(id)
+        return if (at >= 0) at else was.indexOf(id).coerceIn(0, maxOf(0, now.size - 1))
+    }
+
     /** «Не задан» (""), the six codes, then a value outside them as it is. */
     fun shotOptions(current: String): List<String> =
         listOf("") + SHOT_CODES + listOf(current).filter { it.isNotEmpty() && it !in SHOT_CODES }
@@ -63,6 +80,34 @@ object EditorLayout {
         val ofUnit = state?.keySet().orEmpty().filter { it.isNotEmpty() }
         if (ofUnit.isEmpty()) return ofScene
         return ofScene.filter { it in ofUnit } + ofUnit.filter { it !in ofScene }
+    }
+}
+
+/** The cards of the carousel in dp: the pictures are never cropped, none is higher than [MAX_PART] of the screen. */
+object CarouselSizes {
+    const val MAX_PART = 0.4f
+    /** Between the cards. */
+    const val GAP = 16f
+    private const val WIDE = 600f
+    private const val NO_PICTURE = 140f
+
+    data class Size(val width: Float, val height: Float)
+
+    /** [ratios] — height / width of the previous, current and next picture; null — there is none. */
+    fun of(row: Float, maxHeight: Float, ratios: List<Float?>): List<Size> {
+        fun fit(width: Float, limit: Float, ratio: Float?, blank: Float): Size = when {
+            ratio == null || ratio <= 0f -> Size(width, minOf(blank, limit))
+            width * ratio <= limit -> Size(width, width * ratio)
+            else -> Size(limit / ratio, limit)
+        }
+        // On a phone 1 : 1.2 : 1; on a wide screen the current card takes the height it may.
+        val wide = row >= WIDE
+        val room = (row * 0.94f - 2 * GAP).coerceAtLeast(1f)
+        val current = if (wide) fit(row - 208f, maxHeight, ratios[1], minOf(maxHeight, 384f)).let { if (ratios[1] == null) it.copy(width = minOf(it.width, maxHeight * 1.5f)) else it }
+        else fit(room * 1.2f / 3.2f, maxHeight, ratios[1], NO_PICTURE)
+        val side = if (wide) (room - current.width) / 2 else room / 3.2f
+        fun side(ratio: Float?) = fit(side, if (wide) current.height else maxHeight, ratio, NO_PICTURE)
+        return listOf(side(ratios[0]), current, side(ratios[2]))
     }
 }
 

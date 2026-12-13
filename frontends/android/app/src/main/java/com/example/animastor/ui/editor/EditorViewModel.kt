@@ -40,9 +40,6 @@ class EditorViewModel(
     val store = DraftStore(storage)
     val saver = DraftSaver(store, api, scope) { ResourceInvalidations.emitLocal(ResourceInvalidations.Keys.book(it)) }
 
-    var tab = DEFAULT_TAB
-    var openHeroId: String? = null
-
     /** The full-screen views over the editor, the top one last (§8). */
     var screens: List<BookScreen> = emptyList()
 
@@ -82,8 +79,6 @@ class EditorViewModel(
     fun openBook(bookId: String) {
         if (!store.activate(bookId)) return
         saver.dropReport()
-        tab = DEFAULT_TAB
-        openHeroId = null
         screens = emptyList()
         quickField.value = null
         quickMore.value = false
@@ -137,7 +132,6 @@ class EditorViewModel(
     data class PendingPlace(val key: String, val field: String)
 
     companion object {
-        const val DEFAULT_TAB = 4
         /** One writer for the whole process: two view models never race on a file. */
         private val io = Executors.newSingleThreadExecutor { Thread(it, "editor-draft").apply { isDaemon = true } }
 

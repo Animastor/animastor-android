@@ -207,7 +207,9 @@ data class Scene(
     /** One-off patch of a hero's look in this scene (VBook 4; `passport.*` of a scene is gone). */
     val look_patch: Map<String, LookPatch?>? = null,
     val audio: AudioConfig? = null,
-    val units: List<SceneUnit>? = null
+    val units: List<SceneUnit>? = null,
+    /** Computed by GET /book: false — `audio.full_text` differs from the unit texts; null — a dialogue scene or an older backend. */
+    val full_text_in_sync: Boolean? = null
 )
 
 // ======================================================
