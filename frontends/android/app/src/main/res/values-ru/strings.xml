@@ -92,7 +92,6 @@
     <string name="edit_close">Закрыть</string>
     <string name="edit_section_id">Идентификаторы</string>
     <string name="edit_section_audio">Аудио</string>
-    <string name="edit_section_image">Изображение</string>
     <string name="edit_section_video">Видео</string>
     <!-- Секции сцены -->
     <string name="edit_section_chapter_general">Общие параметры главы</string>
@@ -1228,6 +1227,8 @@
     <string name="quick_more">Ещё</string>
     <string name="quick_done">Готово</string>
     <string name="quick_empty">Не задано</string>
+    <string name="quick_negative">Негатив</string>
+    <string name="quick_negative_mark">+ негатив</string>
     <string name="quick_unsaved_field">Не сохранено</string>
     <string name="quick_heroes">Герои кадра</string>
     <string name="quick_location">Локация</string>

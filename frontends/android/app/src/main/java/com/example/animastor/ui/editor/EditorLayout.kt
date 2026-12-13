@@ -25,8 +25,10 @@ enum class EditorPlace(val group: Group) {
 
 object EditorLayout {
     /** П2: these unit fields are in the quick block and nowhere else. */
-    val QUICK_UNIT_FIELDS = listOf("image.prompt", "video.action", "image.shot")
-    val UNIT_SHEET_FIELDS = listOf("text", "audio.speaker", "audio.text", "image.negative")
+    val QUICK_UNIT_FIELDS = listOf("text", "image.prompt", "image.negative", "video.action", "image.shot")
+    /** A field inside another quick row: open the row of the value to reach it. */
+    val QUICK_ROW_OF = mapOf("image.negative" to "image.prompt")
+    val UNIT_SHEET_FIELDS = listOf("audio.speaker", "audio.text")
     val QUICK_PAGE_FIELDS = listOf("text", "audioText", "style")
     val PAGE_MORE_FIELDS = listOf("voice", "noAudio", "prompt", "hold")
 
@@ -40,6 +42,12 @@ object EditorLayout {
         val frame = EditorPlace.values().filter { it.group == EditorPlace.Group.FRAME }
         return (if (item.unit == null) frame - EditorPlace.UNIT else frame) + book
     }
+
+    /** The rows of the quick block of a unit, top to bottom. */
+    fun quickUnitRows(): List<String> = QUICK_UNIT_FIELDS.filter { it !in QUICK_ROW_OF }
+
+    /** «+ негатив» in the closed row of the prompt. */
+    fun hasNegativeMark(negative: String): Boolean = negative.isNotBlank()
 
     fun placeOf(key: String, field: String): EditorPlace = when (DraftFields.parseTarget(key).kind) {
         TargetKind.UNIT -> if (field in QUICK_UNIT_FIELDS) EditorPlace.QUICK else EditorPlace.UNIT

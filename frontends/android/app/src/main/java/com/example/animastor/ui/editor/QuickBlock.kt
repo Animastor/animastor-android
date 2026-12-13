@@ -18,6 +18,8 @@ import com.example.animastor.repository.BookData
 import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
+import com.example.animastor.ui.heroes.HeroPortraitView
+import com.example.animastor.ui.heroes.LoadPortrait
 import com.example.animastor.ui.heroes.button
 import com.example.animastor.ui.heroes.column
 import com.example.animastor.ui.heroes.dp
@@ -63,11 +65,15 @@ private class QuickRow(
     private val limit: Int?,
     /** The text of the closed row; "" — no value. */
     private val preview: (String) -> String,
+    previewLines: Int = 2,
+    /** A small note in the closed row («+ негатив»); null — nothing to note. */
+    private val mark: () -> String? = { null },
     private val body: () -> View,
 ) : LinearLayout(ctx) {
     private val name = draftLabels(ctx).fieldLabel(target, field)
-    private val text = label(ctx, "", 14f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
+    private val text = label(ctx, "", 14f).apply { maxLines = previewLines; ellipsize = TextUtils.TruncateAt.END; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
     private val counter = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
+    private val note = hint(ctx, "").apply { setPadding(ctx.dp(6), 0, 0, 0) }
     private val dot = unsavedDot(ctx)
     private val title = label(ctx, name, 12f, colorAttr = ACCENT).apply { maxLines = 2; layoutParams = LayoutParams(ctx.dp(84), LayoutParams.WRAP_CONTENT).also { it.marginEnd = ctx.dp(8) } }
     private val head = row(ctx).apply { minimumHeight = ctx.dp(44); setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4)) }
@@ -81,7 +87,7 @@ private class QuickRow(
             cornerRadius = ctx.dp(10).toFloat()
             setColor(ctx.themed(com.google.android.material.R.attr.colorSurfaceVariant))
         }
-        listOf(title, text, counter, dot).forEach(head::addView)
+        listOf(title, text, note, counter, dot).forEach(head::addView)
         head.rippled()
         head.setOnClickListener {
             if (open) leaveField()
@@ -102,10 +108,13 @@ private class QuickRow(
         text.setTextColor(context.themed(if (shown.isEmpty()) MUTED else ON_SURFACE))
         counter.isVisible = limit != null && editor.quickField.value != field // the open input has its own
         if (limit != null) counter.text = "${value.length}/$limit"
+        val noted = mark()
+        note.text = noted.orEmpty()
+        note.isVisible = noted != null && editor.quickField.value != field
         val unsaved = store.entryOf(target, field) != null
         dot.isVisible = unsaved
         title.setTextColor(context.themed(if (editor.issueOf(target, field) != null) com.google.android.material.R.attr.colorError else ACCENT))
-        head.contentDescription = listOfNotNull(name, text.text, if (unsaved) context.heroStr("quick_unsaved_field") else null).joinToString(", ")
+        head.contentDescription = listOfNotNull(name, text.text, noted, if (unsaved) context.heroStr("quick_unsaved_field") else null).joinToString(", ")
         val now = editor.quickField.value == field
         if (now == open) return
         open = now
@@ -119,16 +128,35 @@ internal object QuickBlock {
 
     private fun fieldRow(
         ctx: Context, editor: EditorViewModel, target: String, field: String,
-        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null,
-    ): View = QuickRow(ctx, editor, target, field, limit, ::lines) {
+        multiline: Boolean = false, limit: Int? = null, inputType: Int? = null, previewLines: Int = 2,
+    ): View = QuickRow(ctx, editor, target, field, limit, ::lines, previewLines) {
         draftCard(ctx, editor, target, field, multiline = multiline, maxLength = limit, named = false, inputType = inputType)
     }
 
-    fun unit(ctx: Context, editor: EditorViewModel, target: String): View = column(ctx).apply {
-        for (field in EditorLayout.QUICK_UNIT_FIELDS) addView(
-            if (field == "image.shot") QuickRow(ctx, editor, target, field, null, { shotLabel(ctx, it) }) { shotPicker(ctx, editor, target) }
-            else fieldRow(ctx, editor, target, field, multiline = true, limit = editor.store.promptLimit)
-        )
+    /** [notice] — the notice about the voice text, right under the text of the unit. */
+    fun unit(ctx: Context, editor: EditorViewModel, target: String, notice: View?): View = column(ctx).apply {
+        for (field in EditorLayout.quickUnitRows()) when (field) {
+            "text" -> {
+                addView(fieldRow(ctx, editor, target, field, multiline = true, previewLines = 3))
+                notice?.let(::addView)
+            }
+            "image.prompt" -> addView(promptRow(ctx, editor, target))
+            "image.shot" -> addView(QuickRow(ctx, editor, target, field, null, { shotLabel(ctx, it) }) { shotPicker(ctx, editor, target) })
+            else -> addView(fieldRow(ctx, editor, target, field, multiline = true, limit = editor.store.promptLimit))
+        }
+    }
+
+    /** The prompt with the negative as the second field of the opened row. */
+    private fun promptRow(ctx: Context, editor: EditorViewModel, target: String): View {
+        val limit = editor.store.promptLimit
+        return QuickRow(ctx, editor, target, "image.prompt", limit, ::lines, mark = {
+            if (EditorLayout.hasNegativeMark(editor.store.fieldValue(target, "image.negative"))) ctx.heroStr("quick_negative_mark") else null
+        }) {
+            column(ctx).apply {
+                addView(draftCard(ctx, editor, target, "image.prompt", multiline = true, maxLength = limit, named = false))
+                addView(draftCard(ctx, editor, target, "image.negative", label = ctx.heroStr("quick_negative")))
+            }
+        }
     }
 
     /** [commands] — the actions of the page under its «Ещё». */
@@ -227,7 +255,7 @@ internal object QuickBlock {
     // ── The chips of the frame (§4.2) ────────────────────────────────────
 
     /** Heroes, then the location, in one scrolled line; they only open cards. [onProblem] — something is not in the book. */
-    fun chips(ctx: Context, book: BookData, scene: Scene, unit: SceneUnit?, onHero: (String) -> Unit, onLocation: (String) -> Unit, onProblem: () -> Unit): View? {
+    fun chips(ctx: Context, book: BookData, scene: Scene, unit: SceneUnit?, portrait: LoadPortrait, onHero: (String) -> Unit, onLocation: (String) -> Unit, onProblem: () -> Unit): View? {
         val ids = EditorLayout.frameHeroIds(unit, scene)
         val place = scene.location?.id?.takeIf { it.isNotEmpty() }
         if (ids.isEmpty() && place == null) return null
@@ -235,14 +263,14 @@ internal object QuickBlock {
         val heroes = book.heroList()
         for (id in ids) {
             val hero = HeroModel.findHero(heroes, id)
-            val mark = hero?.let { HeroModel.heroMonogram(it) } ?: "!"
-            line.addView(chip(ctx, mark, hero?.name?.trim()?.ifEmpty { null } ?: id, if (hero == null) ctx.heroStr("quick_missing_hero", id) else null) {
+            val face = hero?.let { HeroPortraitView(ctx, it, 28, portrait) } ?: mark(ctx, "!", warning = true)
+            line.addView(chip(ctx, face, hero?.name?.trim()?.ifEmpty { null } ?: id, if (hero == null) ctx.heroStr("quick_missing_hero", id) else null) {
                 if (hero == null) onProblem() else onHero(id)
             })
         }
         if (place != null) {
             val location = DraftFields.bookLocations(book)[place]
-            line.addView(chip(ctx, if (location == null) "!" else "◎", location?.name?.trim()?.ifEmpty { null } ?: place, if (location == null) ctx.heroStr("quick_missing_location", place) else null) {
+            line.addView(chip(ctx, if (location == null) mark(ctx, "!", warning = true) else mark(ctx, "◎"), location?.name?.trim()?.ifEmpty { null } ?: place, if (location == null) ctx.heroStr("quick_missing_location", place) else null) {
                 if (location == null) onProblem() else onLocation(place)
             })
         }
@@ -254,18 +282,21 @@ internal object QuickBlock {
         }
     }
 
-    private fun chip(ctx: Context, mark: String, name: String, warning: String?, onClick: () -> Unit): View = row(ctx).apply {
+    private fun mark(ctx: Context, text: String, warning: Boolean = false): View =
+        label(ctx, text, 12f, bold = true, colorAttr = if (warning) com.google.android.material.R.attr.colorError else ACCENT)
+
+    private fun chip(ctx: Context, face: View, name: String, warning: String?, onClick: () -> Unit): View = row(ctx).apply {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.marginEnd = ctx.dp(8) }
         minimumHeight = ctx.dp(40)
-        setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(12), ctx.dp(4))
+        setPadding(ctx.dp(if (face is HeroPortraitView) 5 else 10), ctx.dp(4), ctx.dp(12), ctx.dp(4))
         val line = if (warning != null) com.google.android.material.R.attr.colorError else com.google.android.material.R.attr.colorOutline
         background = GradientDrawable().apply {
             cornerRadius = ctx.dp(20).toFloat()
             setColor(ctx.themed(com.google.android.material.R.attr.colorSurfaceVariant))
             setStroke(ctx.dp(1), ctx.themed(line))
         }
-        addView(label(ctx, mark, 12f, bold = true, colorAttr = if (warning != null) com.google.android.material.R.attr.colorError else ACCENT).apply { setPadding(0, 0, ctx.dp(6), 0) })
-        addView(label(ctx, name, 14f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ctx.dp(180) })
+        addView(face)
+        addView(label(ctx, name, 14f).apply { setPadding(ctx.dp(6), 0, 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ctx.dp(180) })
         contentDescription = warning ?: name
         rippled()
         setOnClickListener { onClick() }

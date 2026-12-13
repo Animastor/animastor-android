@@ -1,9 +1,13 @@
 package com.example.animastor.ui.editor
 
+import com.example.animastor.repository.Hero
+import com.example.animastor.repository.HeroImageRef
+import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
 import com.example.animastor.ui.SceneSave
 import com.example.animastor.ui.TapeItem
+import com.example.animastor.ui.heroes.HeroCardLogic
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
@@ -31,9 +35,31 @@ class EditorLayoutTest {
         assertEquals(DraftFields.serverFields(draftBook(), "page:pg-cover")!!.keys, page.toSet())
         assertEquals(page.size, page.toSet().size)
         assertEquals(EditorPlace.QUICK, EditorLayout.placeOf("unit:c/s/u", "image.prompt"))
-        assertEquals(EditorPlace.UNIT, EditorLayout.placeOf("unit:c/s/u", "text"))
+        assertEquals(EditorPlace.QUICK, EditorLayout.placeOf("unit:c/s/u", "text"))
         assertEquals(EditorPlace.AUDIO, EditorLayout.placeOf("scene:c/s", "audio.full_text"))
         assertEquals(EditorPlace.MORE, EditorLayout.placeOf("page:p", "hold"))
+    }
+
+    @Test fun `unit - the text first, the negative inside the prompt, only the audio in the sheet`() {
+        assertEquals(listOf("text", "image.prompt", "video.action", "image.shot"), EditorLayout.quickUnitRows())
+        assertEquals(listOf("text", "image.prompt", "image.negative", "video.action", "image.shot"), EditorLayout.QUICK_UNIT_FIELDS)
+        assertEquals(listOf("audio.speaker", "audio.text"), EditorLayout.UNIT_SHEET_FIELDS)
+        assertEquals(EditorPlace.QUICK, EditorLayout.placeOf("unit:c/s/u", "image.negative"))
+        assertEquals("the jump opens the row of the prompt", "image.prompt", EditorLayout.QUICK_ROW_OF["image.negative"])
+        for (field in EditorLayout.QUICK_ROW_OF.values) assertTrue(field in EditorLayout.quickUnitRows())
+        for (field in EditorLayout.UNIT_SHEET_FIELDS) assertEquals(EditorPlace.UNIT, EditorLayout.placeOf("unit:c/s/u", field))
+        assertEquals(listOf(true, false, false), listOf("blur", "", " \n").map(EditorLayout::hasNegativeMark))
+    }
+
+    @Test fun `chip - the portrait of the card, the monogram only without a picture`() {
+        fun shown(vararg refs: HeroImageRef): String? {
+            val hero = Hero(id = "yura", image_refs = refs.toList())
+            return hero.image_refs?.getOrNull(HeroModel.portraitIndex(hero)).let { HeroCardLogic.shownSha(it, it?.state) }
+        }
+        assertEquals("b", shown(HeroImageRef(sha256 = "a", kind = "other"), HeroImageRef(sha256 = "b", kind = "portrait", state = "ok")))
+        assertEquals("a", shown(HeroImageRef(sha256 = "a", kind = "portrait", state = "outdated")))
+        for (state in listOf("missing", "mismatch")) assertNull(shown(HeroImageRef(sha256 = "a", kind = "portrait", state = state)))
+        assertNull(shown())
     }
 
     @Test fun `an unknown shot stays as its own option`() {
@@ -79,7 +105,7 @@ class EditorLayoutTest {
         fun e(vararg keys: Pair<String, String>): DraftEntries = keys.associate { (k, f) -> k to mapOf(f to DraftEntry("", "x")) }
         val here = TapeItem.Unit("ch", "sc", SceneUnit(id = "iu"), 0)
         assertEquals(setOf(EditorPlace.UNIT, EditorPlace.AUDIO, EditorPlace.CHAPTER, EditorPlace.HEROES), EditorLayout.unsavedPlaces(
-            e(Targets.unit("ch", "sc", "iu") to "text", Targets.scene("ch", "sc") to "audio.voice", Targets.chapter("ch") to "title", Targets.hero("yura") to "name"), here))
+            e(Targets.unit("ch", "sc", "iu") to "audio.text", Targets.scene("ch", "sc") to "audio.voice", Targets.chapter("ch") to "title", Targets.hero("yura") to "name"), here))
         assertEquals(setOf(EditorPlace.BOOK, EditorPlace.LOCATIONS), EditorLayout.unsavedPlaces(
             e(Targets.unit("ch", "sc", "other") to "text", Targets.scene("ch", "s2") to "type", Targets.BOOK to "title", Targets.location("park") to "name"), here))
     }

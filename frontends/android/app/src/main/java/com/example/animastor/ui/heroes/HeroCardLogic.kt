@@ -39,6 +39,10 @@ object HeroCardLogic {
     const val SOURCE_UPLOAD = "hero_card.voice_upload"
     const val SOURCE_IMAGE_DESIGN = "hero_card.image_design"
 
+    /** The sha of a picture that can be shown: a missing / changed file has none. */
+    fun shownSha(ref: com.example.animastor.repository.HeroImageRef?, state: String?): String? =
+        ref?.sha256?.takeIf { state != "missing" && state != "mismatch" }
+
     /**
      * The square face crop of a portrait: (x, y, side). A generated portrait is 3:4 with the face
      * filling the frame — a crop from the very top cuts the chin off, so the square sits slightly
