@@ -1204,6 +1204,9 @@
     <string name="draft_conflict">На сервере другое значение:</string>
     <string name="draft_conflict_empty">(пусто)</string>
     <string name="draft_conflict_choose">на сервере другое значение — выберите, какое оставить</string>
+    <string name="draft_rev_scene">Сцену изменили в другом месте.</string>
+    <string name="draft_rev_page">Страницу изменили в другом месте.</string>
+    <string name="draft_rev_location">Локацию изменили в другом месте.</string>
     <string name="draft_take_server">Взять с сервера</string>
     <string name="draft_keep_mine">Оставить моё</string>
     <string name="draft_gone">этого элемента больше нет в книге — правки сохранить нельзя</string>

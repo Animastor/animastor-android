@@ -332,6 +332,118 @@ class DraftTest {
         assertEquals(listOf(0, 0, 0), listOf(store.count, store.revConflicts.size, api.calls.size))
     }
 
+    // ── rev of a scene, a page and a location (§6.3, задача 13в) ─────────
+
+    private val page = "page:pg-pro"
+    private val park = "location:park"
+    private fun guarded(fields: Map<String, Any?>, rev: Int) = mapOf("fields" to fields, "if_rev" to rev)
+
+    private fun withRevs(scene: Int = 4, page: Int = 2, park: Int = 0) {
+        api.book = draftBook().withRevs(scene, page, park)
+        store.reconcile(api.book)
+    }
+
+    @Test fun `every guarded target sends its rev, the second request of a scene - the rev of the first answer`() {
+        withRevs()
+        api.newRevs += mapOf(SCENE to 5, page to 3, park to 1)
+        store.setField("book", "author", "X")
+        store.setField("chapter:ch-0", "title", "Начало")
+        store.setField(UNIT, "text", "Другой")
+        store.setField(SCENE, "env.time", "night")
+        store.setField(page, "noAudio", "1")
+        store.setField(park, "name", "Сад")
+        assertEquals(6, save().saved)
+        assertEquals(listOf(
+            "metadata" to mapOf("author" to "X"),
+            URL to mapOf("fields" to emptyMap<String, String>(), "title" to "Начало"),
+            URL to mapOf("unit_id" to "iu0000", "fields" to mapOf("text" to "Другой"), "if_rev" to 4),
+            URL to guarded(mapOf("env.time" to "night"), 5),
+            "pages/pg-pro" to guarded(mapOf("audio" to null), 2),
+            "locations/park" to guarded(mapOf("name" to "Сад"), 0),
+        ), api.sent)
+    }
+
+    @Test fun `the next save starts from the rev of the answer, even when an older book came late`() {
+        withRevs()
+        api.newRevs[SCENE] = 5
+        store.setField(UNIT, "text", "раз")
+        save() // the re-read answers a book read before the save
+        store.setField(UNIT, "text", "два")
+        api.calls.clear()
+        save()
+        assertEquals(listOf(5), api.sent.map { (it.second as Map<*, *>)["if_rev"] })
+    }
+
+    @Test fun `a backend without rev - the bodies are as before`() {
+        store.setField(UNIT, "text", "раз")
+        store.setField(page, "noAudio", "1")
+        store.setField(park, "name", "Сад")
+        save()
+        assertEquals(listOf(unit("text" to "раз"), "pages/pg-pro" to mapOf("audio" to null), "locations/park" to mapOf("name" to "Сад")), api.sent)
+    }
+
+    @Test fun `409 rev_conflict - the edit waits for the choice, «Оставить моё» repeats with the fresh rev`() {
+        val cases = listOf(
+            listOf(UNIT, "text", "моё", "draft_rev_scene", URL, mapOf("unit_id" to "iu0000", "fields" to mapOf("text" to "моё"), "if_rev" to 9)),
+            listOf(SCENE, "env.time", "night", "draft_rev_scene", URL, guarded(mapOf("env.time" to "night"), 9)),
+            listOf(page, "noAudio", "1", "draft_rev_page", "pages/pg-pro", guarded(mapOf("audio" to null), 9)),
+            listOf(park, "name", "Сад", "draft_rev_location", "locations/park", guarded(mapOf("name" to "Сад"), 9)),
+        )
+        for ((c, body) in cases.map { it to it[5] }) {
+            val (key, field, value, text) = c.map { it.toString() }
+            store.clear()
+            withRevs()
+            store.setField(key, field, value)
+            api.calls.clear()
+            api.book = draftBook().withRevs(9, 9, 9) // another field of the same element was saved elsewhere
+            api.onPatch = { throw refuse(409, "rev_conflict") }
+            assertEquals(key, listOf(SaveFailure(key, UiText.Key(text))), save().failures)
+            assertEquals(key, listOf(setOf(key), value, true), listOf(store.revConflicts, store.entryOf(key, field)?.value, store.asksForTarget(key, field)))
+            api.calls.clear()
+            assertEquals(key, listOf(DraftIssue(key, field, UiText.Key(text), whole = true)), save().issues) // not silently repeated
+            assertEquals(key, emptyList<Any>(), api.calls)
+            api.onPatch = null
+            store.keepMine(key)
+            save(key)
+            assertEquals(key, listOf(c[4] to body), api.sent)
+            assertEquals(key, listOf(0, 0), listOf(store.count, store.revConflicts.size))
+        }
+    }
+
+    @Test fun `409 rev_conflict - «Взять с сервера» drops the edits of the element`() {
+        withRevs()
+        store.setField(SCENE, "env.time", "night")
+        api.onPatch = { throw refuse(409, "rev_conflict") }
+        save()
+        store.takeServer(SCENE)
+        assertEquals(listOf(0, 0), listOf(store.count, store.revConflicts.size))
+    }
+
+    @Test fun `409 and the same field changed - one question at the field, its answer releases the rest`() {
+        withRevs()
+        store.setField(park, "description", "Мои аллеи")
+        store.setField(park, "name", "Сад")
+        api.book = draftBook(parkName = "Лес").withRevs(4, 2, 9)
+        api.onPatch = { throw refuse(409, "rev_conflict") }
+        save()
+        assertEquals(listOf(false, true), listOf(store.asksForTarget(park, "description"), store.hasConflict(park, "name")))
+        store.keepMine(park, "name")
+        assertEquals(emptySet<String>(), store.revConflicts)
+        api.onPatch = null
+        api.calls.clear()
+        save()
+        assertEquals(listOf("locations/park" to guarded(mapOf("description" to "Мои аллеи", "name" to "Сад"), 9)), api.sent)
+    }
+
+    @Test fun `changed elsewhere and already re-read, my field untouched there - saved without a question`() {
+        withRevs()
+        store.setField(park, "name", "Сад")
+        api.book = draftBook().withRevs(4, 2, 7)
+        store.markBookStale()
+        assertEquals(1, save().saved)
+        assertEquals(listOf("locations/park" to guarded(mapOf("name" to "Сад"), 7)), api.sent)
+    }
+
     @Test fun `an element deleted elsewhere - its edits are not lost silently and not sent`() {
         store.setField("location:park", "name", "Сад", "Парк")
         store.reconcile(api.book.copy(locations = api.book.locations!! - "park"))
@@ -384,7 +496,7 @@ class DraftTest {
                 "draft_conflict", "draft_conflict_empty", "draft_conflict_choose", "draft_take_server", "draft_keep_mine", "draft_gone", "draft_drop",
                 "draft_fix_first", "draft_partial", "draft_network", "draft_chapter_title_required", "draft_chapter_no_scene", "draft_prompt_too_long",
                 "draft_look_patch_no_hero", "draft_delete_warning", "draft_delete_warning_f", "draft_leave_title", "draft_leave_text", "draft_discard",
-                "page_hold_invalid", "page_saved_dirty", "hero_dirty_scenes", "hero_rev_conflict",
+                "page_hold_invalid", "page_saved_dirty", "hero_dirty_scenes", "hero_rev_conflict", "draft_rev_scene", "draft_rev_page", "draft_rev_location",
             )).forEach { assertTrue("$dir: $it", xml.contains("name=\"$it\"")) }
         }
     }

@@ -163,14 +163,21 @@ internal fun EditorViewModel.issueOf(key: String, field: String): DraftIssue? =
 
 internal fun draftLabels(ctx: Context): DraftLabels = DraftLabels { ctx.heroStr(it) }
 
-/** The choice of §6.3 for one field, or for a hero changed elsewhere ([field] == null). */
-internal class ConflictNote(ctx: Context, private val editor: EditorViewModel, private val key: String, private val field: String? = null) : LinearLayout(ctx) {
-    private data class Shown(val conflict: Boolean, val server: String?, val issue: UiText?)
+/**
+ * The choice of §6.3 for one field, or for a target changed elsewhere ([field] == null).
+ * [inForm] — at a field of a form without a note of its own for the target: the first
+ * edited field asks about the whole target ([DraftStore.asksForTarget]).
+ */
+internal class ConflictNote(
+    ctx: Context, private val editor: EditorViewModel, private val key: String, private val field: String? = null, private val inForm: Boolean = false,
+) : LinearLayout(ctx) {
+    private data class Shown(val conflict: Boolean, val whole: Boolean, val server: String?, val issue: UiText?)
 
     private fun now(): Shown {
         val server = field?.let { editor.store.entryOf(key, it)?.server }
-        val conflict = if (field == null) key in editor.store.revConflicts else server != null
-        return Shown(conflict, server, field?.let { editor.issueOf(key, it) }?.takeIf { !conflict && !it.whole }?.message)
+        val whole = if (field == null) key in editor.store.revConflicts else inForm && editor.store.asksForTarget(key, field)
+        val conflict = whole || server != null
+        return Shown(conflict, whole, server, field?.let { editor.issueOf(key, it) }?.takeIf { !conflict && !it.whole }?.message)
     }
 
     init {
@@ -185,19 +192,20 @@ internal class ConflictNote(ctx: Context, private val editor: EditorViewModel, p
         isVisible = s.conflict || s.issue != null
         s.issue?.let { addView(banner(context, context.uiText(it), "error")) }
         if (!s.conflict) return
-        val text = context.heroStr(if (field == null) "hero_rev_conflict" else "draft_conflict")
+        val text = context.heroStr(if (s.whole) DraftFields.revConflictText(key) else "draft_conflict")
         val shown = when {
             s.server == null || field in DraftFields.FLAG_FIELDS -> ""
             s.server.isBlank() -> " " + context.heroStr("draft_conflict_empty")
             else -> " «" + (if (s.server.length > 200) s.server.take(200) + "…" else s.server) + "»"
         }
         addView(banner(context, text + shown, "warn"))
+        val asked = field.takeUnless { s.whole }
         val actions = row(context)
-        actions.addView(textButton(context, context.heroStr("draft_take_server")) { editor.store.takeServer(key, field); editor.saver.autosave() })
+        actions.addView(textButton(context, context.heroStr("draft_take_server")) { editor.store.takeServer(key, asked); editor.saver.autosave() })
         actions.addView(textButton(context, context.heroStr("draft_keep_mine")) {
-            editor.store.keepMine(key, field)
+            editor.store.keepMine(key, asked)
             // «Повтор со свежим if_rev» — the refused request is sent again at once.
-            if (field == null) editor.saver.start(key) else editor.saver.autosave()
+            if (asked == null) editor.saver.start(key) else editor.saver.autosave()
         })
         addView(actions)
     }

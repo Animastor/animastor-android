@@ -1244,6 +1244,9 @@
     <string name="draft_conflict">The server has another value:</string>
     <string name="draft_conflict_empty">(empty)</string>
     <string name="draft_conflict_choose">the server has another value — choose which one to keep</string>
+    <string name="draft_rev_scene">The scene was changed elsewhere.</string>
+    <string name="draft_rev_page">The page was changed elsewhere.</string>
+    <string name="draft_rev_location">The location was changed elsewhere.</string>
     <string name="draft_take_server">Take the server value</string>
     <string name="draft_keep_mine">Keep mine</string>
     <string name="draft_gone">this element is no longer in the book — its edits cannot be saved</string>

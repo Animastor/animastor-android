@@ -51,20 +51,32 @@ class FakeDraftApi(var book: BookData = draftBook()) : DraftApi {
     var onPatch: (suspend (path: String) -> Unit)? = null
     var onBook: (() -> Unit)? = null
     var dirtyPage = 0
+    /** The revs the server answers after a write, by target; absent — an older backend. */
+    val newRevs = mutableMapOf<String, Int>()
     var heroResult = HeroMutationResult()
     val sent get() = calls.filter { it.first != "GET" }
 
+    private fun newRev(key: String): Int? = newRevs[key]
+    private fun guarded(fields: Map<String, Any?>, ifRev: Int?): Map<String, Any?> = if (ifRev == null) fields else mapOf("fields" to fields, "if_rev" to ifRev)
     private suspend fun patch(path: String, body: Any?) { calls += path to body; onPatch?.invoke(path) }
 
     override suspend fun book(bookId: String): BookData { calls += "GET" to bookId; onBook?.invoke(); return book }
     override suspend fun patchMetadata(bookId: String, fields: Map<String, String?>) = patch("metadata", fields)
-    override suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>) = patch("scene/$chapterId/$sceneId", body)
-    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>): Int { patch("pages/$pageId", fields); return dirtyPage }
-    override suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>) = patch("locations/$locationId", fields)
+    override suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>): Int? { patch("scene/$chapterId/$sceneId", body); return newRev(Targets.scene(chapterId, sceneId)) }
+    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage { patch("pages/$pageId", guarded(fields, ifRev)); return SavedPage(newRev(Targets.page(pageId)), dirtyPage) }
+    override suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>, ifRev: Int?): Int? { patch("locations/$locationId", guarded(fields, ifRev)); return newRev(Targets.location(locationId)) }
     override suspend fun patchHero(bookId: String, heroId: String, fields: Map<String, Any?>, ifRev: String?): HeroMutationResult {
         patch("heroes/$heroId", mapOf("fields" to fields, "if_rev" to ifRev)); return heroResult
     }
 }
+
+/** The same book from a backend with `rev`. */
+fun BookData.withRevs(scene: Int, page: Int, park: Int): BookData = copy(
+    chapters = chapters!!.map { ch ->
+        if (ch.chapter_id != "ch-0") ch else ch.copy(title_page = ch.title_page!!.copy(rev = page), scenes = ch.scenes!!.map { it.copy(rev = scene) })
+    },
+    locations = locations!!.mapValues { (id, l) -> if (id == "park") l.copy(rev = park) else l.copy(rev = 0) },
+)
 
 class MemoryDraftStorage : DraftStorage {
     val files = mutableMapOf<String, String>()

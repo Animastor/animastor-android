@@ -205,7 +205,7 @@ internal object QuickBlock {
             text = ctx.heroStr("page_no_audio")
             bindDraftFlag(editor.store, target, "noAudio") { voice.isVisible = !it }
         })
-        addView(ConflictNote(ctx, editor, target, "noAudio"))
+        addView(ConflictNote(ctx, editor, target, "noAudio", inForm = true))
         addView(fieldRow(ctx, editor, target, "prompt", multiline = true, limit = editor.store.promptLimit))
         addView(fieldRow(ctx, editor, target, "hold", inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL))
         addView(hint(ctx, ctx.heroStr("page_hold_hint")))
@@ -243,7 +243,7 @@ internal object QuickBlock {
         sync()
         whileAttached { combine(store.state, store.book) { _, _ -> }.collect { sync() } }
         addView(group)
-        addView(ConflictNote(ctx, editor, target, "image.shot"))
+        addView(ConflictNote(ctx, editor, target, "image.shot", inForm = true))
     }
 
     private fun pill(ctx: Context, text: String, on: Boolean, onClick: () -> Unit): View = TextView(ctx).apply {

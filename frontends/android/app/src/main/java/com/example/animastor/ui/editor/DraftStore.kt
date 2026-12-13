@@ -36,7 +36,7 @@ data class DraftState(
     /** Book whose draft is loaded; "" — no book. */
     val bookId: String = "",
     val entries: DraftEntries = emptyMap(),
-    /** Hero targets refused with 409 rev_conflict and not resolved yet. */
+    /** Targets refused with 409 rev_conflict and not resolved yet. */
     val revConflicts: Set<String> = emptySet(),
 ) {
     /** Number of changed fields — «Не сохранено: N». */
@@ -70,6 +70,10 @@ class DraftStore(private val storage: DraftStorage) {
     private var inflight: Map<String, String> = emptyMap()
     private var stale = false
 
+    // `rev` the server named last, by revTarget: the answers of a save come before the
+    // re-read, and the next request of the same scene must already carry it.
+    private var revs: Map<String, Int> = emptyMap()
+
     // ── The field being typed into (§6.5: it is not sent meanwhile) ──────
     private var typing: Pair<Any, () -> String?>? = null
 
@@ -93,7 +97,7 @@ class DraftStore(private val storage: DraftStorage) {
 
     private fun commit(next: DraftEntries) {
         val s = _state.value
-        // A conflict of a hero without edits is nobody's question any more.
+        // A conflict of a target without edits is nobody's question any more.
         _state.value = s.copy(entries = next, revConflicts = s.revConflicts.filterTo(linkedSetOf()) { it in next })
         if (s.bookId.isNotEmpty()) storage.write(s.bookId, next)
     }
@@ -102,6 +106,7 @@ class DraftStore(private val storage: DraftStorage) {
     fun activate(bookId: String): Boolean {
         if (bookId == this.bookId) return false
         overlay = emptyMap()
+        revs = emptyMap()
         stale = false
         _book.value = null
         _state.value = DraftState(bookId, if (bookId.isEmpty()) emptyMap() else storage.read(bookId))
@@ -192,7 +197,22 @@ class DraftStore(private val storage: DraftStorage) {
 
     /** «Взять с сервера» — one field, or every field of the target. */
     fun takeServer(key: String, field: String? = null) {
-        if (field != null) commit(entries.withField(key, field, null)) else dropTargets { it == key }
+        if (field == null) return dropTargets { it == key }
+        val next = entries.withField(key, field, null)
+        settleRev(key, next)
+        commit(next)
+    }
+
+    private fun dropRevConflict(key: String) {
+        _state.value = _state.value.let { it.copy(revConflicts = it.revConflicts - key) }
+    }
+
+    /**
+     * The answer about the last conflicting field answers the refusal of its target
+     * too: the other fields stand on the values the server still holds.
+     */
+    private fun settleRev(key: String, next: DraftEntries) {
+        if (next[key].orEmpty().values.none { it.server != null }) dropRevConflict(key)
     }
 
     /** «Оставить моё»: the typed text now stands on the fresh server value. */
@@ -201,12 +221,35 @@ class DraftStore(private val storage: DraftStorage) {
         for ((f, e) in entries[key].orEmpty()) {
             if ((field == null || f == field) && e.server != null) next = next.withField(key, f, DraftEntry(e.value, e.server))
         }
-        if (field == null) _state.value = _state.value.let { it.copy(revConflicts = it.revConflicts - key) }
+        if (field == null) dropRevConflict(key) else settleRev(key, next)
         commit(next)
     }
 
     fun markRevConflict(key: String) {
         _state.value = _state.value.let { it.copy(revConflicts = it.revConflicts + key) }
+    }
+
+    /** At this field the refusal of the whole target is asked about: the first edited one, when no field has a conflict of its own. */
+    fun asksForTarget(key: String, field: String): Boolean {
+        val fields = entries[key].orEmpty()
+        return key in revConflicts && fields.keys.firstOrNull() == field && fields.values.none { it.server != null }
+    }
+
+    /**
+     * `if_rev` of a request (§6.3): the rev the edits of the target stand on — that
+     * of the book they were compared with, or a newer one from an answer. null for
+     * other targets and for a backend without `rev`.
+     */
+    fun ifRev(key: String): Int? {
+        val revKey = DraftFields.revTarget(key) ?: return null
+        val read = _book.value?.let { DraftFields.bookRev(it, revKey) } ?: return null
+        return maxOf(read, revs[revKey] ?: 0)
+    }
+
+    /** The rev in an answer, of a success or of a refusal. */
+    fun learnRev(bookId: String, key: String, rev: Int?) {
+        val revKey = DraftFields.revTarget(key) ?: return
+        if (rev != null && bookId == this.bookId) revs = revs + (revKey to rev)
     }
 
     // ── Saving (DraftSaver) ──────────────────────────────────────────────

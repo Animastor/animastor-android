@@ -36,7 +36,9 @@ data class ClientAction(
 
 data class GenericResponse(
     val ok: Boolean = false,
-    val book_id: String? = null
+    val book_id: String? = null,
+    /** PATCH of a scene or a location: the rev after the write; null — an older backend. */
+    val rev: Int? = null
 )
 
 /** POST /book/blank — scaffolds a blank book with minimal base structure. */
