@@ -1283,7 +1283,9 @@
     <string name="shot_environment">Environment</string>
     <string name="shot_reaction">Reaction</string>
     <string name="full_text_manual">The voice text was edited by hand and differs from the text of the modules.</string>
+    <string name="full_text_manual_short">The voice text was edited by hand</string>
     <string name="full_text_rebuild">Rebuild from modules</string>
+    <string name="full_text_rebuild_short">Rebuild</string>
     <string name="full_text_rebuild_confirm">Rebuild the voice text of the scene from the module texts? The manual edit of the voice text will be replaced.</string>
     <string name="full_text_save_first">The text edit is not saved yet.</string>
     <string name="full_text_no_unit_text">Every module of the scene is empty — the voice text is left as it is.</string>

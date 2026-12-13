@@ -1,5 +1,7 @@
 package com.example.animastor.ui.editor
 
+import com.example.animastor.repository.Hero
+import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
 import com.example.animastor.ui.TapeItem
@@ -88,6 +90,41 @@ object EditorLayout {
         val ofUnit = state?.keySet().orEmpty().filter { it.isNotEmpty() }
         if (ofUnit.isEmpty()) return ofScene
         return ofScene.filter { it in ofUnit } + ofUnit.filter { it !in ofScene }
+    }
+
+    /** The heroes to show as chips: the frame without the narrator — a voice, not somebody in
+     *  the picture. The format fixes the id and the role (VBOOK_FORMAT_V4.md). */
+    fun chipHeroIds(unit: SceneUnit?, scene: Scene?, heroes: List<Hero>): List<String> {
+        val voices = heroes.filter { it.role == HeroModel.NARRATOR_ID }.map { it.id } + HeroModel.NARRATOR_ID
+        return frameHeroIds(unit, scene).filter { it !in voices }
+    }
+
+    /** What a quick row shows beside its name; an opened one — only the field under it. */
+    enum class RowPart { PREVIEW, MARK, COUNTER }
+
+    fun rowParts(open: Boolean, marked: Boolean, limited: Boolean): Set<RowPart> = if (open) emptySet() else
+        setOfNotNull(RowPart.PREVIEW, RowPart.MARK.takeIf { marked }, RowPart.COUNTER.takeIf { limited })
+
+    /** String keys of the message of the voice-text notice in the quick block: one line, whatever it says. */
+    fun noticeText(unsaved: Boolean): String = if (unsaved) "full_text_save_first" else "full_text_manual_short"
+
+    private val BEFORE_ELLIPSIS = Regex("[\\s.,;:!?…–—-]+$")
+
+    /** The text for a closed row: whole when it fits, else the longest start with «…» —
+     *  in place of the punctuation before it («Никого.» → «Никого…»). */
+    fun cutPreview(text: String, fits: (String) -> Boolean): String {
+        if (fits(text)) return text
+        fun cut(n: Int): String {
+            val end = if (n > 0 && n < text.length && text[n - 1].isHighSurrogate()) n - 1 else n
+            return text.substring(0, end).replace(BEFORE_ELLIPSIS, "") + "…"
+        }
+        var low = 0
+        var high = text.length - 1
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (fits(cut(mid))) low = mid else high = mid - 1
+        }
+        return cut(low)
     }
 }
 

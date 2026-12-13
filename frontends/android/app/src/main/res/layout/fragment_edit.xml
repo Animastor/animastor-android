@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The editor (EDITOR_LAYOUT_V2.md §2): the position with the state of the
-     draft, the carousel, the track, the quick block with the chips; the buttons
+     draft, the carousel, the chips of the frame, the track, the quick block; the buttons
      over the bottom navigation. The rest opens in sheets and full screens. -->
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -359,6 +359,15 @@
                         android:scaleType="center"
                         android:padding="4dp" />
                 </FrameLayout>
+
+                <!-- The heroes of the frame and the location: one scrolled line (§4.2) -->
+                <FrameLayout
+                    android:id="@+id/chipsFrame"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="8dp"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone" />
 
                 <!-- Audio Timeline Panel (collapsible — web parity) -->
                 <com.google.android.material.card.MaterialCardView
