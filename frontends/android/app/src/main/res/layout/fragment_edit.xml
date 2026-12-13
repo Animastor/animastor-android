@@ -119,6 +119,7 @@
                         android:id="@+id/carouselRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="28dp"
                         android:clipChildren="false">
 
                         <!-- Previous unit thumbnail -->
@@ -146,7 +147,7 @@
                                     android:importantForAccessibility="no" />
 
                                 <!-- No picture: the page / unit text on paper (web parity) -->
-                                <TextView
+                                <com.example.animastor.ui.editor.PaperText
                                     android:id="@+id/prevIuText"
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"
@@ -184,6 +185,8 @@
 
                                 <TextView
                                     android:id="@+id/prevIuLabel"
+                                    android:maxLines="1"
+                                    android:ellipsize="end"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_gravity="bottom"
@@ -223,7 +226,7 @@
                                     android:importantForAccessibility="no" />
 
                                 <!-- No picture: the page / unit text on paper (web parity) -->
-                                <TextView
+                                <com.example.animastor.ui.editor.PaperText
                                     android:id="@+id/currentIuText"
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"
@@ -261,6 +264,8 @@
 
                                 <TextView
                                     android:id="@+id/currentIuLabel"
+                                    android:maxLines="1"
+                                    android:ellipsize="end"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_gravity="bottom"
@@ -311,7 +316,7 @@
                                     android:importantForAccessibility="no" />
 
                                 <!-- No picture: the page / unit text on paper (web parity) -->
-                                <TextView
+                                <com.example.animastor.ui.editor.PaperText
                                     android:id="@+id/nextIuText"
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"
@@ -349,6 +354,8 @@
 
                                 <TextView
                                     android:id="@+id/nextIuLabel"
+                                    android:maxLines="1"
+                                    android:ellipsize="end"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_gravity="bottom"
@@ -364,13 +371,13 @@
 
                     </com.example.animastor.ui.editor.CarouselLayout>
 
-                    <!-- Collapse chevron — floating top-right while expanded -->
+                    <!-- Collapse chevron — in a line of its own above the cards: it covers none of them -->
                     <ImageButton
                         android:id="@+id/carouselCollapseButton"
                         android:layout_width="24dp"
                         android:layout_height="24dp"
                         android:layout_gravity="top|end"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="0dp"
                         android:layout_marginEnd="4dp"
                         android:background="@drawable/bg_collapse_btn"
                         android:src="@drawable/ic_chevron_up"
