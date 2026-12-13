@@ -74,6 +74,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -277,6 +283,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         b.timelineWaveform.onRangeChangeEndListener = { _, _ -> handleRangeChangeEnd() }
 
         shownKey = null
+        shown.value = !isHidden
         observePosition()
         observeViewModel()
 
@@ -300,9 +307,13 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         if (store.count > 0) editor.saver.start()
     }
 
+    /** The editor is the section on screen (STARTED alone is true for a hidden one). */
+    private val shown = MutableStateFlow(true)
+
     /** Another section of the app covers the editor, or it is back. */
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
+        shown.value = !hidden
         if (hidden) leavePlace() else if (bookData != null) syncScreens()
     }
 
@@ -362,6 +373,17 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                     var known = store.bookId
                     store.state.collect { if (it.bookId != known) { known = it.bookId; closePlaces() } }
                 }
+                // Edits made on another device (§6.3): followed only while the
+                // editor is on screen; the answer goes through the pipeline below.
+                launch {
+                    combine(shown, store.state.map { it.bookId }) { on, id -> if (on) id else "" }
+                        .distinctUntilChanged()
+                        .collectLatest { id ->
+                            if (id.isNotBlank()) editor.events.follow(id) {
+                                ResourceInvalidations.emitExternal(ResourceInvalidations.Keys.book(id))
+                            }
+                        }
+                }
                 // ── Invalidation pipeline (view layer) ──────────────────
                 // The book bundle was mutated outside the editor's own save
                 // flow (AI Assistant patch, another device). Re-read the
@@ -409,7 +431,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         externalReloadJob = lifecycleScope.launch {
             val result = viewModel.resilientReloader.reload(
                 onRetry = { _, _ -> setUpdateNotice(true) }
-            ) { readBook(bookId) }
+            ) { readAfterSave(bookId) }
             val fresh = when (result) {
                 is ResilientReloader.Result.Success -> {
                     setUpdateNotice(false)
@@ -437,6 +459,18 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             val writes = editor.saver.writes
             val book = viewModel.repository.getBook(bookId)
             if (writes == editor.saver.writes) return book
+        }
+    }
+
+    /**
+     * For a change made elsewhere: while our own save is on its way, its values may
+     * already be on the server and not yet in the draft — wait for it to end.
+     */
+    private suspend fun readAfterSave(bookId: String): BookData {
+        while (true) {
+            editor.saver.saving.first { !it }
+            val book = readBook(bookId)
+            if (!editor.saver.saving.value) return book
         }
     }
 

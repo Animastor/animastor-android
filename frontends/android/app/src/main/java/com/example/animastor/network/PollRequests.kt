@@ -21,9 +21,9 @@ object PollRequests {
 
     // Paths relative to /api/v1, query string ignored — same patterns as web.
     private val NO_STORE_GET_PATHS: List<Regex> = listOf(
-        // /book/:id/{progress-stream,assets-state,status,agent-status,layer-config}
+        // /book/:id/{progress-stream,assets-state,status,agent-status,layer-config,events,version}
         // (progress-panel and generation-state were removed 2026-11-28, ORCHESTRATION_V2 §11.3)
-        Regex("""^/book/[^/?]+/(?:progress-stream|assets-state|status|agent-status|layer-config)(?:[/?]|$)"""),
+        Regex("""^/book/[^/?]+/(?:progress-stream|assets-state|status|agent-status|layer-config|events|version)(?:[/?]|$)"""),
         Regex("""^/scene/[^/?]+/[^/?]+/[^/?]+/status(?:[/?]|$)"""),
         Regex("""^/worker/counts(?:[/?]|$)"""),
         Regex("""^/generate(?:[/?]|$)"""),

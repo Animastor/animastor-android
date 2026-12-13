@@ -3,6 +3,18 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.6 (43) — 2026-12-13 — события «книгу изменили» (ветка `feat/book-events`)
+
+- Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.3, `05-frontend/EDITOR_ENTITY_CRUD.md` «События
+  книги», задача 13г (web и Android).
+- `network/BookEvents` (OkHttp `EventSource`): пока редактор на экране — `GET /book/{id}/events`. Чужое событие → книга
+  перечитывается, черновик сверяется по §6.3; своё — нет. Обрыв → снова через 3 с; поток не открылся дважды подряд →
+  `GET /book/{id}/version` раз в 30 с. Редактор скрыт — подписки нет, пропущенное видно по версии при возврате.
+  401/403/404 (в том числе backend без событий) → подписка молча выключается.
+- `X-Client-Id` (случайный на процесс) во всех записях (`ClientIdInterceptor`).
+- Перечитывание по чужому событию ждёт конца своего сохранения.
+- Тесты (JVM): `BookEventsTest`, `EditorViewModelTest`, `PollRequestsTest`. На устройстве не проверено.
+
 ## 0.8.5 (42) — 2026-12-13 — планшет в альбомной, сетка «Герои» (ветка `feat/tablet-landscape`)
 
 - Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §7.2, §7.3, `05-frontend/HERO_CARD.md` §2, задача 12.
