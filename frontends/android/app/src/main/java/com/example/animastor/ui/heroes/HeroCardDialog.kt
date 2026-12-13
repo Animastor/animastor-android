@@ -38,7 +38,9 @@ import com.example.animastor.ui.editor.EditorViewModel
 import com.example.animastor.ui.editor.OpenPlace
 import com.example.animastor.ui.editor.Targets
 import com.example.animastor.ui.editor.bindDraft
-import com.example.animastor.ui.editor.bindSave
+import com.example.animastor.ui.editor.LazyRedraw
+import com.example.animastor.ui.editor.OpenScreen
+import com.example.animastor.ui.editor.followKeyboard
 import com.example.animastor.ui.editor.focusPlace
 import com.example.animastor.ui.editor.keepFocus
 import com.example.animastor.ui.editor.saveResultPanel
@@ -63,7 +65,7 @@ import java.io.File
 //   (timbre, manner, reference + candidates) · habits (profile + rules)
 //   · reference images · delete.
 // Text fields edit the one draft of the editor (EDITOR_LAYOUT_V2.md §6): the
-// card has no save of its own, its «Сохранить» is the editor's (решение П3).
+// card has no save of its own, it is saved with the editor's draft (решение П3).
 // Rule switches, pins, uploads, looks are immediate actions. The only
 // generation commands are «Create candidates» and «Upload your own», and
 // their client_action is built inside the click listener.
@@ -73,8 +75,6 @@ class HeroCardDialog(
     private val scope: CoroutineScope,
     private val controller: HeroCardController,
     private val editor: EditorViewModel,
-    /** «Сохранить» of the editor. */
-    private val onSave: () -> Unit,
     /** A field of the «Не сохранено» list. */
     private val onOpenPlace: OpenPlace,
     private val data: () -> Data,
@@ -83,7 +83,7 @@ class HeroCardDialog(
     private val pickFile: (mime: String, cb: (Uri) -> Unit) -> Unit,
     private val readUri: (Uri) -> Triple<String, String, ByteArray>?,
     private val onClosed: () -> Unit,
-) {
+) : OpenScreen {
     /** The current book data the card needs (re-read after every action). */
     data class Data(
         val heroes: List<Hero>,
@@ -117,14 +117,15 @@ class HeroCardDialog(
 
     fun show() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val root = column(ctx).apply { setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8)) }
+        val root = column(ctx).apply {
+            setBackgroundColor(com.google.android.material.color.MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSurface, 0))
+            setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+            followKeyboard()
+        }
         val bar = row(ctx)
-        bar.addView(textButton(ctx, "‹ " + ctx.heroStr("hero_back")) { dismiss() })
-        bar.addView(DraftStatusView(ctx, editor, onOpenPlace).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            gravity = android.view.Gravity.CENTER
-        })
-        bar.addView(button(ctx, ctx.heroStr("edit_save"), outlined = false) {}.apply { bindSave(editor, onSave) })
+        bar.addView(textButton(ctx, "‹ " + ctx.heroStr("back")) { dismiss() })
+        bar.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        bar.addView(DraftStatusView(ctx, editor, onOpenPlace))
         root.addView(bar)
         root.addView(saveResultPanel(ctx, editor, onOpenPlace))
         root.addView(ConflictNote(ctx, editor, target))
@@ -134,6 +135,8 @@ class HeroCardDialog(
         })
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { dismiss(); true } else false
         }
@@ -148,17 +151,18 @@ class HeroCardDialog(
         }
     }
 
-    fun dismiss() { if (dialog.isShowing) dialog.dismiss() }
+    override fun dismiss() { if (dialog.isShowing) dialog.dismiss() }
 
     /** Bring a draft field of this hero on screen. */
-    fun focusField(field: String) { focusPlace(content, DraftStore.placeOf(target, field)) }
+    override fun focusField(key: String, field: String): Boolean = focusPlace(content, DraftStore.placeOf(key, field))
 
     /** Fresh GET /book data arrived: the hero is re-read (the draft is not here). */
-    fun refresh(fresh: Hero?) {
+    override fun refresh() {
+        val fresh = HeroModel.findHero(data().heroes, heroId)
         if (fresh == null) { dismiss(); return }
         val revChanged = fresh.rev != controller.hero.rev
         controller.updateHero(fresh)
-        render()
+        redraw.request()
         if (revChanged) scope.launch {
             controller.loadCandidates(); controller.loadAffected(); controller.loadImageCandidates(selectedLook)
             renderVoice(); renderImages(); maybePoll()
@@ -190,6 +194,8 @@ class HeroCardDialog(
     private fun blockToggle(name: String, on: Boolean, addKey: String): View =
         textButton(ctx, ctx.heroStr(if (on) "hero_block_remove" else addKey), danger = on) { editor.store.setField(target, name, DraftFields.flag(!on)) }
             .apply { tag = DraftStore.placeOf(target, name) }
+
+    private val redraw = LazyRedraw(content) { render() }
 
     private fun render() = keepFocus(content) { build() }
 

@@ -121,7 +121,7 @@ class HeroCardControllerTest {
 
     @Test fun `the card has no draft and no save of its own - П3`() {
         val dialog = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
-        assertTrue(dialog.contains("bindSave(editor, onSave)"))
+        assertFalse(dialog.contains("edit_save"))
         assertTrue(dialog.contains("DraftStatusView("))
         assertFalse(dialog.contains("patchHero"))
         assertFalse(File("src/main/java/com/example/animastor/ui/heroes/HeroCardLogic.kt").readText().contains("patchHero("))

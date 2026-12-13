@@ -207,7 +207,9 @@ data class Scene(
     /** One-off patch of a hero's look in this scene (VBook 4; `passport.*` of a scene is gone). */
     val look_patch: Map<String, LookPatch?>? = null,
     val audio: AudioConfig? = null,
-    val units: List<SceneUnit>? = null
+    val units: List<SceneUnit>? = null,
+    /** Computed by GET /book: false — `audio.full_text` differs from the unit texts; null — a dialogue scene or an older backend. */
+    val full_text_in_sync: Boolean? = null
 )
 
 // ======================================================
@@ -856,7 +858,9 @@ data class SceneUnit(
     val participants: List<String>? = null,
     val audio: AudioSection? = null,
     val image: ImageSection? = null,
-    val video: VideoSection? = null
+    val video: VideoSection? = null,
+    /** Hero id → the state in this frame; its keys are the heroes of the frame. Raw: one odd value never breaks the book parse. */
+    val state: JsonElement? = null
 )
 
 fun BookData.unitIndex(chapterId: String?, sceneId: String?, unitOffset: Int): Int {

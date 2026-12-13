@@ -1,0 +1,111 @@
+package com.example.animastor.ui.editor
+
+import com.example.animastor.repository.Scene
+import com.example.animastor.repository.SceneUnit
+import com.example.animastor.ui.SceneSave
+import com.example.animastor.ui.TapeItem
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EditorLayoutTest {
+    private val book = listOf(EditorPlace.HEROES, EditorPlace.LOCATIONS, EditorPlace.BOOK)
+
+    @Test fun `buttons - a unit has all, a page only the book, a scene without units no unit`() {
+        assertEquals(listOf(EditorPlace.UNIT, EditorPlace.SCENE, EditorPlace.AUDIO, EditorPlace.CHAPTER) + book,
+            EditorLayout.buttonsOf(TapeItem.Unit("c", "s", SceneUnit(id = "u"), 0)))
+        assertEquals(listOf(EditorPlace.SCENE, EditorPlace.AUDIO, EditorPlace.CHAPTER) + book, EditorLayout.buttonsOf(TapeItem.Unit("c", "s", null, 0)))
+        assertEquals(book, EditorLayout.buttonsOf(TapeItem.Page("_pages", "p", "c", "Титул")))
+        assertEquals(book, EditorLayout.buttonsOf(null))
+    }
+
+    @Test fun `quick block and sheet share the draft keys, every field has one place`() {
+        val unit = EditorLayout.QUICK_UNIT_FIELDS + EditorLayout.UNIT_SHEET_FIELDS
+        assertEquals(SceneSave.UNIT_FIELD_KEYS.toSet(), unit.toSet())
+        assertEquals(unit.size, unit.toSet().size)
+        val page = EditorLayout.QUICK_PAGE_FIELDS + EditorLayout.PAGE_MORE_FIELDS
+        assertEquals(DraftFields.serverFields(draftBook(), "page:pg-cover")!!.keys, page.toSet())
+        assertEquals(page.size, page.toSet().size)
+        assertEquals(EditorPlace.QUICK, EditorLayout.placeOf("unit:c/s/u", "image.prompt"))
+        assertEquals(EditorPlace.UNIT, EditorLayout.placeOf("unit:c/s/u", "text"))
+        assertEquals(EditorPlace.AUDIO, EditorLayout.placeOf("scene:c/s", "audio.full_text"))
+        assertEquals(EditorPlace.MORE, EditorLayout.placeOf("page:p", "hold"))
+    }
+
+    @Test fun `an unknown shot stays as its own option`() {
+        assertEquals(7, EditorLayout.shotOptions("wide").size)
+        assertEquals("low_angle", EditorLayout.shotOptions("low_angle").last())
+    }
+
+    @Test fun `heroes of the frame - the state in the order of the scene, others after, else the scene`() {
+        val scene = Scene(participants = listOf("yura", "anna", "ivan"))
+        fun ids(state: String?) = EditorLayout.frameHeroIds(SceneUnit(state = state?.let(JsonParser::parseString)), scene)
+        assertEquals(listOf("yura", "ivan", "guest"), ids("""{"guest":{},"ivan":{},"yura":"x"}"""))
+        for (none in listOf(null, "{}", "[]", "null", "\"x\"")) assertEquals(scene.participants, ids(none))
+        assertEquals(emptyList<String>(), EditorLayout.frameHeroIds(null, null))
+        assertEquals("u", Gson().fromJson("""{"id":"u","state":[1]}""", SceneUnit::class.java).id)
+    }
+
+    @Test fun `swipe - threshold, flick, edge of the tape and of the screen`() {
+        fun step(dx: Float, speed: Float = 0f, prev: Boolean = true, next: Boolean = true) = CarouselSwipe.step(dx, speed, 200f, prev, next)
+        assertEquals(listOf(0, 1, -1), listOf(step(-49f), step(-50f), step(50f)))
+        assertEquals(listOf(1, 0, 0), listOf(step(-30f, -0.5f), step(-29f, -2f), step(-40f, 0.6f)))
+        assertEquals(listOf(0, 0), listOf(step(-150f, -1f, next = false), step(150f, 1f, prev = false)))
+        assertEquals(listOf(-10f, -40f), listOf(CarouselSwipe.offset(-40f, true, false), CarouselSwipe.offset(-40f, false, true)))
+        assertEquals(listOf(false, true, false), listOf(23f, 24f, 337f).map { CarouselSwipe.canStart(it, 360f) })
+        assertNull(CarouselSwipe.isSwipe(5f, 5f))
+        assertTrue(CarouselSwipe.isSwipe(9f, 3f)!!)
+        assertFalse(CarouselSwipe.isSwipe(9f, 12f)!!)
+    }
+
+    @Test fun `carousel sizes - the proportions of the picture, never higher than the limit`() {
+        val phone = CarouselSizes.of(395f, 320f, listOf(9f / 16, 16f / 9, null))
+        for (i in 0..1) assertEquals(listOf(9f / 16, 16f / 9)[i], phone[i].height / phone[i].width, 0.001f)
+        assertEquals(140f, phone[2].height, 0.1f)
+        assertTrue("the current one is larger", phone[1].width > phone[2].width)
+        assertTrue(phone.sumOf { it.width.toDouble() } + 2 * CarouselSizes.GAP <= 395)
+        // A tall picture on a tablet and a low window: the limit narrows the card instead of cropping.
+        for (row in listOf(395f, 784f)) {
+            val c = CarouselSizes.of(row, 150f, listOf(16f / 9, 16f / 9, 16f / 9))
+            for (size in c) { assertTrue(size.height <= 150.01f); assertEquals(16f / 9, size.height / size.width, 0.001f) }
+        }
+    }
+
+    @Test fun `unsaved marks - this unit, scene and chapter, and the whole book`() {
+        fun e(vararg keys: Pair<String, String>): DraftEntries = keys.associate { (k, f) -> k to mapOf(f to DraftEntry("", "x")) }
+        val here = TapeItem.Unit("ch", "sc", SceneUnit(id = "iu"), 0)
+        assertEquals(setOf(EditorPlace.UNIT, EditorPlace.AUDIO, EditorPlace.CHAPTER, EditorPlace.HEROES), EditorLayout.unsavedPlaces(
+            e(Targets.unit("ch", "sc", "iu") to "text", Targets.scene("ch", "sc") to "audio.voice", Targets.chapter("ch") to "title", Targets.hero("yura") to "name"), here))
+        assertEquals(setOf(EditorPlace.BOOK, EditorPlace.LOCATIONS), EditorLayout.unsavedPlaces(
+            e(Targets.unit("ch", "sc", "other") to "text", Targets.scene("ch", "s2") to "type", Targets.BOOK to "title", Targets.location("park") to "name"), here))
+    }
+
+    @Test fun `neighbour after a delete`() {
+        val was = listOf("a", "b", "c")
+        assertEquals(1, EditorLayout.neighbour(listOf("a", "c"), "b", was)) // what took its place
+        assertEquals(1, EditorLayout.neighbour(listOf("a", "b"), "c", was)) // the last one
+        assertEquals(2, EditorLayout.neighbour(was, "c", was))
+        assertEquals(0, EditorLayout.neighbour(emptyList(), "c", was))
+    }
+
+    @Test fun `rebuild of the voice text waits for unsaved texts of its scene only`() {
+        fun e(key: String, field: String): DraftEntries = mapOf(key to mapOf(field to DraftEntry("", "x")))
+        fun unsaved(entries: DraftEntries) = DraftFields.hasUnsavedVoiceText(entries, "ch", "sc")
+        assertTrue(unsaved(e(Targets.unit("ch", "sc", "iu"), "text")))
+        assertTrue(unsaved(e(Targets.scene("ch", "sc"), "audio.full_text")))
+        assertFalse(unsaved(e(Targets.unit("ch", "sc", "iu"), "image.prompt")))
+        assertFalse(unsaved(e(Targets.unit("ch", "s2", "iu"), "text")))
+    }
+
+    @Test fun `the sign of the draft - four states`() {
+        val failed = SaveReport(network = true, total = 1)
+        assertEquals(DraftSign.BUSY, draftSign(1, true, failed))
+        assertEquals(DraftSign.ERROR, draftSign(1, false, failed))
+        assertEquals(DraftSign.DIRTY, draftSign(1, false, null))
+        assertEquals(DraftSign.SAVED, draftSign(0, false, failed))
+    }
+}

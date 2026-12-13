@@ -31,7 +31,7 @@ class DraftLabels(private val str: (String) -> String) {
         fun chapter(): String = DraftFields.findChapter(book, p.chapterId).let { name(it?.display_label, it?.title, p.chapterId) }
         fun scene(): String = DraftFields.findScene(book, p.chapterId, p.sceneId).let { name(it?.scene_title, it?.display_label, p.sceneId) }
         return when (p.kind) {
-            TargetKind.BOOK -> str("edit_global_tab")
+            TargetKind.BOOK -> str("edit_tabs_global_book")
             TargetKind.CHAPTER -> chapter()
             TargetKind.SCENE -> "${chapter()} · ${scene()}"
             TargetKind.UNIT -> {

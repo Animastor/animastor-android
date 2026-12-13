@@ -49,17 +49,17 @@ class EditorViewModelTest {
 
     private fun opened(store: ViewModelStore = ViewModelStore()) = model(store).also { it.openBook("b1"); it.store.reconcile(api.book) }
 
-    @Test fun `a rotation keeps the edits, the tab and the open hero card`() {
+    @Test fun `a rotation keeps the edits, the open screens and the open row`() {
         val activity = ViewModelStore() // survives a configuration change
         val before = opened(activity)
         before.store.setField(UNIT, "text", "моё", "text 0")
-        before.tab = 2
-        before.openHeroId = "yura"
+        before.quickField.value = "video.action"
+        before.screens = listOf(BookScreen.Heroes, BookScreen.Hero("yura"))
 
         val after = model(activity)
         after.openBook("b1") // the recreated activity reports the same open book
         assertSame(before, after)
-        assertEquals(listOf<Any?>(1, 2, "yura"), listOf(after.store.count, after.tab, after.openHeroId))
+        assertEquals(listOf<Any?>(1, "video.action", BookScreen.Hero("yura")), listOf(after.store.count, after.quickField.value, after.screens.last()))
     }
 
     @Test fun `a rotation during a save does not cut it`() = runBlocking {
@@ -91,12 +91,12 @@ class EditorViewModelTest {
         assertEquals(DraftEntry("Сад", "Парк", "Лес"), after.store.entryOf("location:park", "name"))
     }
 
-    @Test fun `another book has its own draft and starts from the unit tab without a card`() {
+    @Test fun `another book has its own draft and starts without open screens`() {
         val vm = opened()
         vm.store.setField(UNIT, "text", "моё", "text 0")
-        vm.tab = 1; vm.openHeroId = "yura"
+        vm.quickField.value = "text"; vm.quickMore.value = true; vm.screens = listOf(BookScreen.Book)
         vm.openBook("../b 2")
-        assertEquals(listOf<Any?>(0, EditorViewModel.DEFAULT_TAB, null), listOf(vm.store.count, vm.tab, vm.openHeroId))
+        assertEquals(listOf<Any?>(0, null, false, 0), listOf(vm.store.count, vm.quickField.value, vm.quickMore.value, vm.screens.size))
         vm.store.setField("book", "title", "Вторая", "")
         assertTrue("files stay in their folder", tmp.root.listFiles()!!.size == 2)
         vm.openBook("b1")

@@ -1,6 +1,7 @@
 package com.example.animastor.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.media.MediaPlayer
@@ -12,7 +13,6 @@ import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,26 +26,42 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.animastor.R
 import com.example.animastor.databinding.FragmentEditBinding
 import com.example.animastor.repository.*
-import com.example.animastor.ui.editor.ConflictNote
+import com.example.animastor.ui.editor.BookScreen
+import com.example.animastor.ui.editor.BookScreenDialog
 import com.example.animastor.ui.editor.DraftFields
 import com.example.animastor.ui.editor.DraftStatusView
 import com.example.animastor.ui.editor.DraftStore
+import com.example.animastor.ui.editor.EditorLayout
+import com.example.animastor.ui.editor.EditorPlace
+import com.example.animastor.ui.editor.EditorRail
 import com.example.animastor.ui.editor.EditorViewModel
+import com.example.animastor.ui.editor.FrameSheet
+import com.example.animastor.ui.editor.FullTextNotice
+import com.example.animastor.ui.editor.LazyRedraw
+import com.example.animastor.ui.editor.OpenScreen
+import com.example.animastor.ui.editor.QuickBlock
 import com.example.animastor.ui.editor.SceneLookPatchView
 import com.example.animastor.ui.editor.TargetKind
 import com.example.animastor.ui.editor.Targets
-import com.example.animastor.ui.editor.bindDraft
-import com.example.animastor.ui.editor.bindDraftFlag
-import com.example.animastor.ui.editor.bindSave
-import com.example.animastor.ui.editor.draftLabels
+import com.example.animastor.ui.editor.draftCard
 import com.example.animastor.ui.editor.focusPlace
+import com.example.animastor.ui.editor.followKeyboard
 import com.example.animastor.ui.editor.keepFocus
+import com.example.animastor.ui.editor.leaveField
+import com.example.animastor.ui.editor.readOnlyCard
+import com.example.animastor.ui.editor.rippled
 import com.example.animastor.ui.editor.saveResultPanel
+import com.example.animastor.ui.editor.sectionLabel
 import com.example.animastor.ui.heroes.HeroCardController
 import com.example.animastor.ui.heroes.HeroCardDialog
 import com.example.animastor.ui.heroes.HeroCardLogic
 import com.example.animastor.ui.heroes.HeroesPanel
+import com.example.animastor.ui.heroes.button
+import com.example.animastor.ui.heroes.column
+import com.example.animastor.ui.heroes.dp
 import com.example.animastor.ui.heroes.heroStr
+import com.example.animastor.ui.heroes.hint
+import com.example.animastor.ui.heroes.label
 import com.example.animastor.ui.heroes.uiText
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -59,14 +75,14 @@ import java.io.File
 import java.util.Locale
 import kotlin.random.Random
 
-class EditFragment : Fragment(R.layout.fragment_edit) {
+class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
 
     private var binding: FragmentEditBinding? = null
     private val viewModel: GenerateViewModel by activityViewModels()
     private val playbackViewModel: PlaybackViewModel by activityViewModels {
         PlaybackViewModel.factory
     }
-    /** The one draft of the book, the open tab and the open hero card — they outlive this screen. */
+    /** The one draft of the book, the open screens and rows — they outlive this view. */
     private val editor: EditorViewModel by activityViewModels { EditorViewModel.factory(requireContext()) }
     private val store: DraftStore get() = editor.store
 
@@ -80,9 +96,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private var chapters: List<Chapter> = emptyList()
     /** In-flight external-reload cycle (invalidation → retry/recovery). */
     private var externalReloadJob: Job? = null
+    private var focusJob: Job? = null
     private var currentChIndex = 0
     private var currentScIndex = 0
-    /** What [rebuildContent] has put on screen: the book, the place and the tab. */
+    /** What [rebuildContent] has put on screen: the book and the place. */
     private var shownKey: String? = null
     private var errorText: TextView? = null
 
@@ -95,7 +112,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private var isPlaying = false
     private var playbackJob: Job? = null
     private var timelineDirty = false
-    /** Units-tab section header — «Модуль 2/5» left, clock + duration right, live-updated. */
+    /** The header of the «Модуль» sheet — «Модуль 2/5» left, clock + duration right, live-updated. */
     private var unitHeaderLabel: TextView? = null
     private var unitHeaderDuration: TextView? = null
     /** Collapsible panels (web parity) — carousel + waveform collapse to a thin title strip. */
@@ -105,8 +122,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     private var zoomDialog: android.app.Dialog? = null
 
     // ── VBook 4 heroes (HERO_CARD.md) ──
-    /** The opened hero card (one at a time), re-fed after every GET /book. */
-    private var heroCard: HeroCardDialog? = null
+    /** The open full-screen views by their place in [EditorViewModel.screens], re-fed after every GET /book. */
+    private val openScreens = linkedMapOf<BookScreen, OpenScreen>()
+    private var rail: EditorRail? = null
+    private var redraw: LazyRedraw? = null
+    /** Pictures already on screen: a step of the carousel shows the neighbour at once. */
+    private val pictures = android.util.LruCache<String, Bitmap>(8)
     /** GET /book answered 409 unsupported_vbook_version — the editor shows the final state only. */
     private var unsupportedBook: UnsupportedVbook? = null
     /** File picker of the hero card (voice sample / image reference). */
@@ -155,21 +176,11 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         )
     }
 
-    /** Editor tab positions with the floating "+": 5 = heroes (add hero), 6 = locations.
-     *  VBook 4: «Герои» replaced «Персонажи» / «Голоса» / «Поведение» (HERO_CARD.md). */
-    private val ENTITY_TABS = setOf(5, 6)
-    private val CHAPTER_TAB = 1
-    private val SCENE_TAB = 2
-    private val AUDIO_TAB = 3
-    private val UNITS_TAB = 4
-    private val HEROES_TAB = 5
-    private val LOCATIONS_TAB = 6
-
     // ======================================================
     // Structure add/delete (chapters / scenes / units)
     // ======================================================
-    // Same add/delete pattern as the entity tables, applied to the structure
-    // tabs: 0=chapter, 1=scene, 3=unit. The id shown in the dialog is a readonly
+    // Same add/delete pattern as the entity tables: units and scenes in «⋮» of
+    // the current card, chapters in the «Глава» sheet (П8). The id shown in the dialog is a readonly
     // preview — the server keeps it when unique, otherwise it regenerates.
 
     private enum class StructureKind { CHAPTER, SCENE, UNIT }
@@ -180,9 +191,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val deleteTitleRes: Int,
         val deleteConfirmRes: Int
     )
-
-    /** Editor tab positions that render structure content (global=0, chapter=1, scene=2, unit=4). */
-    private val STRUCTURE_TABS = setOf(1, 2, 4)
 
     private fun structureDef(kind: StructureKind): StructureDef = when (kind) {
         StructureKind.CHAPTER -> StructureDef(
@@ -225,63 +233,25 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
         errorText = b.errorText
 
-        b.propertyTabs.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
-                editor.tab = tab.position
-                editor.pendingPlace = null
-                rebuildContent(tab.position)
-                // Update scroll indicators after tab switch; the scroll position
-                // changes asynchronously so we post to the next frame.
-                b.propertyTabs.post { updateTabScrollIndicators() }
-            }
-            override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
-            override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {
-                b.propertyTabs.post { updateTabScrollIndicators() }
-            }
-        })
-
-        b.saveButton.bindSave(editor) { saveDraft() }
-        b.draftStatus.addView(DraftStatusView(requireContext(), editor) { key, field -> openPlace(key, field) })
-        b.saveResult.addView(saveResultPanel(requireContext(), editor) { key, field -> openPlace(key, field) })
+        b.draftStatus.addView(sheetStatus())
+        b.saveResult.addView(sheetMessages())
+        rail = EditorRail(requireContext(), editor) { openButton(it) }.also { b.railFrame.addView(it) }
+        redraw = LazyRedraw(b.contentFrame) { rebuildContent() }
+        b.editorRoot.followKeyboard { open ->
+            b.railFrame.isVisible = !open && bookData != null
+        }
         b.positionBar.root.setOnClickListener {
             (requireActivity() as? MainActivity)?.switchToNavigateTab()
         }
 
-        // Tab scroll indicators
-        b.tabScrollLeft.setOnClickListener { scrollTabs(-1) }
-        b.tabScrollRight.setOnClickListener { scrollTabs(1) }
-
-        // Floating "+" — manual add. Structure tabs (chapter/scene/unit) open
-        // the structure dialogs; entity tabs (characters/voices/locations) open
-        // the entity tables' add form. Only visible on those tabs (rebuildContent).
-        b.entityAddButton.setOnClickListener {
-            when (b.propertyTabs.selectedTabPosition) {
-                1 -> showAddStructureDialog(StructureKind.CHAPTER)
-                2 -> showAddStructureDialog(StructureKind.SCENE)
-                4 -> showAddStructureDialog(StructureKind.UNIT)
-                HEROES_TAB -> showAddHeroDialog()
-                else -> showAddEntityDialog(EntityKind.LOCATION)
-            }
-        }
-
-        // Reliable scroll position tracking — fires on every scroll pixel change
-        b.propertyTabs.viewTreeObserver.addOnScrollChangedListener {
-            updateTabScrollIndicators()
-        }
-
-        // Sync scroll indicators after the user finishes a touch gesture (fling settles)
-        b.propertyTabs.setOnTouchListener { _, event ->
-            if (event.action == android.view.MotionEvent.ACTION_UP ||
-                event.action == android.view.MotionEvent.ACTION_CANCEL) {
-                b.propertyTabs.postDelayed({ updateTabScrollIndicators() }, 80)
-            }
-            false // don't consume — let TabLayout handle the touch normally
-        }
-
-        // Carousel navigation — current card opens the full-size image zoom
+        // Carousel: a tap on a side card and a swipe are the same step; the
+        // current card opens the full-size image zoom
         b.currentUnitCard.setOnClickListener { showImageZoom() }
         b.prevUnitCard.setOnClickListener { navigateUnit(-1) }
         b.nextUnitCard.setOnClickListener { navigateUnit(1) }
+
+        b.carouselRow.onStep = { navigateUnit(it) }
+        b.cardMenuButton.setOnClickListener { showCardMenu(it) }
 
         // Collapsible panels (web parity)
         b.carouselStrip.setOnClickListener { setCarouselCollapsed(false) }
@@ -293,47 +263,46 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             setTimelineCollapsed(true)
         }
 
-        // Web parity: 6% side insets on the carousel row
-        applyCarouselPadding()
-
         b.timelinePlayButton.setOnClickListener { togglePlayback() }
         b.timelineResetButton.setOnClickListener { resetCurrentUnitTiming() }
         b.timelineWaveform.onRangeChangeListener = { startMs, endMs -> handleRangeChange(startMs, endMs) }
         b.timelineWaveform.onRangeChangeEndListener = { _, _ -> handleRangeChangeEnd() }
 
-        // The tab the person left (EditorViewModel), Units by default.
         shownKey = null
-        selectTab(editor.tab)
-
-        // Center the default-selected tab in the scrollable strip: TabLayout's
-        // select() scrolls it into view but pins it to the right edge; wait out
-        // that scroll animation, then center the selected tab (web parity — the
-        // strip is scrollable and the initially selected tab must be centered).
-        b.propertyTabs.postDelayed({ centerSelectedTab() }, 350L)
-
-        // Initial scroll indicator state
-        b.propertyTabs.post { updateTabScrollIndicators() }
-
         observePosition()
         observeViewModel()
 
         // Backend-served editor limits (frame-prompt char limit). The fetch races
         // with the first loadAndSync — if it lands after the first build, rebuild
-        // the current tab so the counter shows up (the typed text is in the draft).
+        // the block so the counter shows up (the typed text is in the draft).
         lifecycleScope.launch {
             val limit = runCatching {
                 viewModel.repository.getConfig().limits?.image_prompt_max_chars
             }.getOrNull()
             if (limit != null && limit > 0 && store.promptLimit == null) {
                 store.promptLimit = limit
-                if (bookData != null) rebuildContent(currentTab())
+                if (bookData != null) redraw?.request()
             }
         }
     }
 
-    private fun currentTab(): Int = binding?.propertyTabs?.selectedTabPosition?.coerceAtLeast(0) ?: 0
+    /** Autosave (§6.5): the app goes to the background. */
+    override fun onStop() {
+        super.onStop()
+        if (store.count > 0) editor.saver.start()
+    }
 
-    private fun selectTab(tab: Int) { binding?.propertyTabs?.getTabAt(tab)?.select() }
+    /** Another section of the app covers the editor, or it is back. */
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (hidden) leavePlace() else if (bookData != null) syncScreens()
+    }
+
+    /** The field being typed into is left; everything unsaved goes. */
+    private fun leavePlace() {
+        binding?.editorRoot?.leaveField()
+        editor.saver.autosave()
+    }
 
     private fun observePosition() {
         viewLifecycleOwner.lifecycleScope.launch {
@@ -353,8 +322,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     private fun observeViewModel() {
         viewLifecycleOwner.lifecycleScope.launch {
+            var seen = editor.saver.writes
+            editor.saver.saving.collect {
+                if (editor.saver.writes != seen) { seen = editor.saver.writes; viewModel.markUnsavedChanges() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                // The book read by «Сохранить» itself, or before a rotation: show it
+                // The book read by a save itself, or before a rotation: show it
                 // as it is — no reload of the timeline, the sound goes on.
                 launch {
                     store.book.collect { fresh ->
@@ -365,15 +340,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                         }
                     }
                 }
-                // Another book opens on the default tab.
+                // Another book opens without the sheet and the screens of the last one.
                 launch {
                     var known = store.bookId
-                    store.state.collect { if (it.bookId != known) { known = it.bookId; selectTab(editor.tab) } }
+                    store.state.collect { if (it.bookId != known) { known = it.bookId; closePlaces() } }
                 }
                 // ── Invalidation pipeline (view layer) ──────────────────
                 // The book bundle was mutated outside the editor's own save
                 // flow (AI Assistant patch, another device). Re-read the
-                // canonical JSON and rebuild the current tab so the tables and
+                // canonical JSON and redraw the open places so the tables and
                 // fields show fresh values without any manual refresh — even
                 // when the editor stayed open under the assistant overlay or
                 // the user just switched back to this tab (fragments are
@@ -395,8 +370,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     /**
      * The canonical book JSON changed externally — re-fetch it and compare the
      * draft with it (§6.3): untouched fields show the fresh values, a typed text
-     * stays and becomes a conflict when its start value changed. Position/tab
-     * selection is preserved; structural indexes are clamped in case the patch
+     * stays and becomes a conflict when its start value changed. The position is
+     * preserved; structural indexes are clamped in case the patch
      * added/removed chapters or scenes. LOCAL events are ignored on purpose: the
      * editor already re-fetches right after its own writes.
      *
@@ -465,12 +440,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         updateCarousel()
         updatePositionLabel()
         val changed = fresh != old
-        if (changed || shownKey != contentKey(currentTab())) rebuildContent(currentTab())
-        if (changed) heroCard?.let { it.refresh(HeroModel.findHero(fresh.heroList(), it.heroId)) }
-        // The card that was open before the screen was recreated.
-        if (heroCard == null && !isHidden) editor.openHeroId?.let { id ->
-            HeroModel.findHero(fresh.heroList(), id)?.let { openHeroCard(it) } ?: run { editor.openHeroId = null }
+        if (shownKey != contentKey()) redraw?.now() else if (changed) redraw?.request()
+        if (changed) {
+            frameSheet()?.refresh()
+            openScreens.values.toList().forEach { it.refresh() }
         }
+        // The screens that were open before the view was recreated.
+        if (!isHidden) syncScreens()
+        focusPending()
     }
 
     private fun syncIndexes() {
@@ -479,7 +456,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         currentScIndex = chapters.getOrNull(currentChIndex)?.scenes.orEmpty().indexOfFirst { it.scene_id == pos.sceneId }.coerceAtLeast(0)
     }
 
-    private fun contentKey(tab: Int): String = "${viewModel.bookId}|${positionKey(SharedPositionManager.current.value)}|$tab"
+    private fun contentKey(): String = "${viewModel.bookId}|${positionKey(SharedPositionManager.current.value)}"
 
     /** Unobtrusive "retrying automatically…" notice — never an error wall;
      *  content already on screen stays visible and usable underneath. */
@@ -494,8 +471,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     private fun positionLabel(): TextView? = barBinding?.positionLabel
 
-    private fun unitCount(): TextView? = barBinding?.unitCount
-
     private fun clearEditor() {
         bookData = null
         chapters = emptyList()
@@ -503,13 +478,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         currentScIndex = 0
         shownKey = null
         val b = binding ?: return
-        b.bottomRow.visibility = View.GONE
+        closePlaces()
+        b.railFrame.visibility = View.GONE
+        b.draftStatus.visibility = View.GONE
         positionLabel()?.text = getString(R.string.navigate_no_position)
         b.errorText.visibility = View.GONE
         b.updateNotice.visibility = View.GONE
         b.emptyState.visibility = View.VISIBLE
         b.contentFrame.removeAllViews()
-        b.entityAddButton.visibility = View.GONE
+        b.cardMenuButton.visibility = View.GONE
         b.prevUnitCard.visibility = View.INVISIBLE
         b.currentUnitCard.visibility = View.INVISIBLE
         b.nextUnitCard.visibility = View.INVISIBLE
@@ -517,8 +494,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         b.currentUnitImage.setImageBitmap(null)
         b.nextUnitImage.setImageBitmap(null)
         b.currentIuLabel.text = ""
-        unitCount()?.visibility = View.GONE
         b.timelinePanel.visibility = View.GONE
+        b.trackMissing.visibility = View.GONE
         stopPlayback()
         waveformData = null
         timingData = null
@@ -587,7 +564,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         binding?.emptyState?.visibility = View.GONE
         showLoading()
         // The tape has moved; the typed edits stay in the draft (§6.5).
-        if (bookData != null && store.book.value === bookData && shownKey != contentKey(currentTab())) showBook(bookData)
+        if (bookData != null && store.book.value === bookData && shownKey != contentKey()) showBook(bookData)
+        editor.saver.autosave()
         lifecycleScope.launch {
             val bookId = viewModel.bookId
             // Reload recovery layer: bounded backoff + connectivity fast path.
@@ -619,15 +597,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val totalUnits = if (pos.chapterId == PAGES_CHAPTER) 0 else sc?.units?.size ?: 0
         // Server labels only (VBook 5) — web parity with positionCaption().
         val uIdx = bookData?.unitIndex(pos.chapterId, pos.sceneId, pos.unitIndex) ?: 0
-        val unitLabel = if (uIdx > 0) "${getString(R.string.navigate_unit)} $uIdx" else null
-        val fullLabel = bookData?.positionLabels(pos.chapterId, pos.sceneId)
-            ?.let { formatPositionLabel(it, unitLabel) }
-            .orEmpty()
-            .ifBlank { getString(R.string.navigate_no_position) }
-        positionLabel()?.text = fullLabel
-        val uc = unitCount()
-        uc?.text = getString(R.string.navigate_units_count, totalUnits)
-        uc?.visibility = if (totalUnits > 0) View.VISIBLE else View.GONE
+        val place = bookData?.positionLabels(pos.chapterId, pos.sceneId)?.let { formatPositionLabel(it, null) }.orEmpty()
+        val unit = if (uIdx > 0 && totalUnits > 0) getString(R.string.edit_unit_label, uIdx, totalUnits) else ""
+        positionLabel()?.text = listOf(place, unit).filter { it.isNotBlank() }.joinToString(" · ")
+            .ifEmpty { getString(R.string.navigate_no_position) }
     }
 
     /** Collapsed panels (web parity): thin title strip, tap to re-expand. */
@@ -645,16 +618,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         b.timelineStrip.visibility = if (collapsed) View.VISIBLE else View.GONE
         b.timelineRow.visibility = if (collapsed) View.GONE else View.VISIBLE
         b.timelineCollapseButton.visibility = if (collapsed) View.GONE else View.VISIBLE
-    }
-
-    /** Web parity: carousel row has 6% side insets (like `.edit-carousel { padding: 0 6% }`).
-     *  Relative to the row's own width (screen minus the 8dp panel margins), not the screen. */
-    private fun applyCarouselPadding() {
-        val b = binding ?: return
-        val dm = resources.displayMetrics
-        val rowDp = dm.widthPixels / dm.density - 16f
-        val insetPx = (rowDp * 0.06f * dm.density).toInt()
-        b.carouselRow.setPadding(insetPx, 0, insetPx, 0)
     }
 
     /** Full-size image zoom dialog (web parity) — opens from the current carousel card. */
@@ -705,56 +668,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     // ======================================================
     // Manual entity add/delete (characters / voices / locations)
     // ======================================================
-
-    /** Card header row — delete button left, entity id (bold, truncated) right.
-     *  The delete sits on the LEFT so the floating "+" (top-right corner of the
-     *  table) never covers the first row's delete button. */
-    private fun entityCardHead(ctx: Context, id: String, onDelete: () -> Unit): View {
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 2)
-        }
-        val dm = resources.displayMetrics
-        val sz = (28 * dm.density + 0.5f).toInt()
-        val pad = (6 * dm.density + 0.5f).toInt()
-        val del = ImageButton(ctx).apply {
-            contentDescription = getString(R.string.entity_delete)
-            setImageResource(R.drawable.ic_remove)
-            // Soft destructive accent: error icon on error-container rounded square
-            // (square-ish, small corner radius — not an aggressive bright-red control).
-            // Thin 1dp error stroke keeps the button readable against the card
-            // (web parity: .entity-del-btn border) — without it the light theme
-            // blends the pale error-container square into the card.
-            val errorColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorError)
-            val errorContainerColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorErrorContainer)
-            imageTintList = android.content.res.ColorStateList.valueOf(errorColor)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = (6 * dm.density + 0.5f).toInt().toFloat()
-                setColor(errorContainerColor)
-                setStroke((1 * dm.density + 0.5f).toInt(), errorColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(sz, sz)
-            setPadding(pad, pad, pad, pad)
-            stateListAnimator = null
-            setOnClickListener { onDelete() }
-        }
-        val title = TextView(ctx).apply {
-            text = id
-            textSize = 14f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = (8 * dm.density + 0.5f).toInt()
-            }
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        row.addView(del)
-        row.addView(title)
-        return row
-    }
 
     /** Existing entity ids of the given kind — for the add-dialog uniqueness check. */
     private fun existingEntityIds(kind: EntityKind): Set<String> = when (kind) {
@@ -916,8 +829,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         return " " + getString(if (feminine) R.string.draft_delete_warning_f else R.string.draft_delete_warning, n.toString())
     }
 
-    /** Re-fetch the canonical book and rebuild the current tab — the table
-     *  updates immediately, no manual page reload. */
+    /** Re-fetch the canonical book: every open place shows it. */
     private fun reloadEntityTable() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {
@@ -1114,10 +1026,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     }
                     StructureKind.SCENE -> {
                         val body = mutableMapOf<String, Any?>("id" to previewId, "title" to title)
+                        // Right after the current scene (§5); in another chapter — at the end.
+                        val here = SharedPositionManager.current.value
+                        if (chapterId == here.chapterId) here.sceneId?.let { body["after_scene_id"] = it }
                         viewModel.repository.createScene(bookId, chapterId ?: "", body)
                     }
                     StructureKind.UNIT -> {
                         val body = mutableMapOf<String, Any?>("id" to previewId)
+                        val here = currentTapeItem() as? TapeItem.Unit
+                        if (here?.sceneId == sceneId) here?.unit?.id?.let { body["after_unit_id"] = it }
                         viewModel.repository.createUnit(bookId, chapterIdForScene(sceneId ?: "") ?: "", sceneId ?: "", body)
                     }
                 }
@@ -1222,8 +1139,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     /** After a structure delete: re-fetch, re-anchor the shared position to a
-     *  still-existing neighbor (clamp indexes; fall back to the first remaining
-     *  chapter's first scene when the current chapter is gone), and rebuild. */
+     *  still-existing neighbour, and redraw. */
     private fun reloadStructureAndReposition() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
         lifecycleScope.launch {
@@ -1233,14 +1149,13 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             val pos = SharedPositionManager.current.value
             val chs = fresh.chapters ?: emptyList()
             if (chs.isNotEmpty()) {
-                var chIdx = chs.indexOfFirst { it.chapter_id == pos.chapterId }
-                if (chIdx < 0) chIdx = 0
-                val ch = chs[chIdx]
-                var scIdx = (ch.scenes ?: emptyList()).indexOfFirst { it.scene_id == pos.sceneId }
-                if (scIdx < 0) scIdx = 0
-                val sc = ch.scenes?.getOrNull(scIdx)
+                // What now stands where the deleted element stood, or the last one.
+                val ch = chs[EditorLayout.neighbour(chs.map { it.chapter_id }, pos.chapterId, chapters.map { it.chapter_id })]
+                val oldScenes = chapters.firstOrNull { it.chapter_id == ch.chapter_id }?.scenes.orEmpty()
+                val scenes = ch.scenes.orEmpty()
+                val sc = scenes.getOrNull(EditorLayout.neighbour(scenes.map { it.scene_id }, pos.sceneId, oldScenes.map { it.scene_id }))
                 val units = sc?.units ?: emptyList()
-                val unitIndex = pos.unitIndex.coerceIn(0, maxOf(0, units.size - 1))
+                val unitIndex = if (sc?.scene_id == pos.sceneId) pos.unitIndex.coerceIn(0, maxOf(0, units.size - 1)) else 0
                 SharedPositionManager.navigateTo(
                     chapterId = ch.chapter_id,
                     sceneId = sc?.scene_id,
@@ -1311,10 +1226,31 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         b.currentIuLabel.text = current?.let { tapeLabel(it) }.orEmpty()
         bindCard(b.currentUnitImage, b.currentUnitCard, current)
         bindCard(b.nextUnitImage, b.nextUnitCard, if (at < 0) null else tape.getOrNull(at + 1))
+        b.carouselRow.hasPrev = at > 0
+        b.carouselRow.hasNext = at >= 0 && at < tape.size - 1
+        b.cardMenuButton.isVisible = current is TapeItem.Unit
+    }
+
+    /** «⋮» of the current card (§5): add and delete a unit or a scene. */
+    private fun showCardMenu(anchor: View) {
+        val item = currentTapeItem() as? TapeItem.Unit ?: return
+        val unitId = item.unit?.id
+        val scenes = chapters.firstOrNull { it.chapter_id == item.chapterId }?.scenes.orEmpty()
+        val menu = androidx.appcompat.widget.PopupMenu(requireContext(), anchor)
+        fun add(titleRes: Int, on: Boolean = true, act: () -> Unit) {
+            menu.menu.add(titleRes).setEnabled(on).setOnMenuItemClickListener { leavePlace(); act(); true }
+        }
+        add(R.string.structure_add_unit) { showAddStructureDialog(StructureKind.UNIT) }
+        add(R.string.structure_remove_unit, unitId != null) { showDeleteStructureConfirm(StructureKind.UNIT, item.chapterId, item.sceneId, unitId!!) }
+        add(R.string.structure_add_scene) { showAddStructureDialog(StructureKind.SCENE) }
+        // The only scene of a chapter: the server answers 400.
+        add(R.string.structure_remove_scene, scenes.size > 1) { showDeleteStructureConfirm(StructureKind.SCENE, item.chapterId, null, item.sceneId) }
+        menu.show()
     }
 
     private fun bindCard(imageView: ImageView, card: MaterialCardView, item: TapeItem?) {
         // A slow answer for the previous element must not land on this card.
+        val same = imageView.tag == item?.key
         imageView.tag = item?.key
         val paper = cardText(card)
         val kind = cardKind(card)
@@ -1334,7 +1270,13 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         } else {
             kind?.visibility = View.GONE
         }
-        paper?.visibility = View.GONE
+        if (!same) {
+            val known = pictures.get(pictureKey(item))
+            if (known != null) showPicture(imageView, card, known) else {
+                imageView.setImageBitmap(null)
+                hidePreviewMissing(card)
+            }
+        }
         loadPreviewImage(imageView, card, item)
     }
 
@@ -1372,32 +1314,26 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         return out
     }
 
+    private fun pictureKey(item: TapeItem): String = "${viewModel.bookId}|${viewModel.buildId}|${item.key}"
+
+    /** The card takes the proportions of its picture: nothing is cropped (§2). */
+    private fun showPicture(imageView: ImageView, card: MaterialCardView, bmp: Bitmap) {
+        imageView.setImageBitmap(bmp)
+        imageView.visibility = View.VISIBLE
+        imageView.scaleType = ImageView.ScaleType.CENTER_CROP
+        imageView.imageTintList = null
+        hidePreviewMissing(card)
+        binding?.carouselRow?.setRatio(card, bmp.height.toFloat() / bmp.width)
+    }
+
     private fun loadPreviewImage(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
         lifecycleScope.launch {
             val bytes = tapeImage(item, full = false)
             if (binding == null || imageView.tag != item.key) return@launch
             val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             if (bmp != null) {
-                imageView.setImageBitmap(bmp)
-                // Reset properties that showPreviewMissing may have changed
-                imageView.visibility = View.VISIBLE
-                imageView.scaleType = ImageView.ScaleType.CENTER_CROP
-                imageView.imageTintList = null
-                hidePreviewMissing(card)
-                val dm = resources.displayMetrics
-                val scrDp = dm.widthPixels / dm.density
-                // Web parity: 6% side insets, 20dp gaps, weights 1/1.2/1.
-                // Row width = screen minus 8dp panel margins on each side.
-                val availDp = (scrDp - 16f) * 0.88f - 40f
-                val weight = if (card.id == R.id.currentUnitCard) 1.2f else 1.0f
-                val cardWDp = availDp * weight / 3.2f
-                val hDp = cardWDp * bmp.height / bmp.width
-                // Web parity: min-height 140dp floor on every card
-                val minHPx = (140 * dm.density + 0.5f).toInt()
-                val hPx = maxOf((hDp * dm.density + 0.5f).toInt(), minHPx)
-                val lp = card.layoutParams
-                lp.height = hPx
-                card.layoutParams = lp
+                pictures.put(pictureKey(item), bmp)
+                showPicture(imageView, card, bmp)
             } else {
                 showPreviewMissing(imageView, card, item)
             }
@@ -1405,6 +1341,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     private fun showPreviewMissing(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
+        pictures.remove(pictureKey(item))
+        binding?.carouselRow?.setRatio(card, null)
         // A page / a unit with text shows the text on paper instead of the icon;
         // anything else keeps the image-off icon (web parity CardMissing).
         val text = tapeText(item)?.takeIf { it.isNotBlank() }
@@ -1439,10 +1377,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 b?.nextIuLabel?.visibility = View.VISIBLE
             }
         }
-        // Don't override card height — keep whatever height the card already has
-        // (XML default 140dp for prev/next, match_parent for current, or the
-        // aspect-ratio-based height from a previously loaded image).
-        // This prevents the card from visually snapping to a different proportion.
     }
 
     private fun hidePreviewMissing(card: MaterialCardView) {
@@ -1471,53 +1405,180 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         goToTapeItem(tape.getOrNull(at + delta) ?: return)
     }
 
-    /** The place of a draft field (the «Не сохранено» list, a failed check): element → tab → focus. */
+    // ======================================================
+    // Places: the sheet of the «кадр» buttons, the screens of the book (§3, §7, §8)
+    // ======================================================
+
+    private fun frameSheet(): FrameSheet? = if (isAdded) FrameSheet.of(childFragmentManager) else null
+
+    private fun openButton(place: EditorPlace) {
+        when (place) {
+            EditorPlace.BOOK -> openScreen(BookScreen.Book)
+            EditorPlace.HEROES -> openScreen(BookScreen.Heroes)
+            EditorPlace.LOCATIONS -> openScreen(BookScreen.Locations)
+            else -> openSheet(place)
+        }
+    }
+
+    private fun openSheet(place: EditorPlace) {
+        leavePlace()
+        FrameSheet.open(childFragmentManager, place)
+    }
+
+    private fun openScreen(screen: BookScreen) {
+        leavePlace()
+        editor.screens = BookScreen.open(editor.screens, screen)
+        syncScreens()
+    }
+
+    private fun closeScreens() {
+        editor.screens = emptyList()
+        syncScreens()
+    }
+
+    private fun closePlaces() {
+        closeScreens()
+        frameSheet()?.dismissAllowingStateLoss()
+    }
+
+    /** Show exactly [EditorViewModel.screens]: one dialog for each, the top one last. */
+    private fun syncScreens() {
+        if (binding == null) return
+        for (gone in openScreens.keys.filter { it !in editor.screens }) openScreens.remove(gone)?.dismiss()
+        if (bookData == null) return
+        for (screen in editor.screens) {
+            if (screen in openScreens) continue
+            if (!showScreen(screen)) editor.screens = BookScreen.close(editor.screens, screen)
+        }
+    }
+
+    /** A screen was closed by the person (a recreated view opens it again: [openScreens] is empty then). */
+    private fun onScreenClosed(screen: BookScreen) {
+        if (openScreens.remove(screen) == null) return
+        editor.screens = BookScreen.close(editor.screens, screen)
+        syncScreens()
+        editor.saver.autosave()
+    }
+
+    /** False — its element is not in the book. */
+    private fun showScreen(screen: BookScreen): Boolean {
+        val ctx = requireContext()
+        fun dialog(title: () -> String, add: Pair<String, () -> Unit>? = null, fill: (ViewGroup) -> Boolean) {
+            BookScreenDialog(ctx, editor, title, { key, field -> openPlace(key, field) }, sheetMessages(), add, fill) { onScreenClosed(screen) }
+                .also { openScreens[screen] = it }.show()
+        }
+        when (screen) {
+            is BookScreen.Hero -> {
+                val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return false
+                val hero = DraftFields.findHero(bookData, screen.id) ?: return false
+                HeroCardDialog(
+                    ctx = ctx,
+                    scope = lifecycleScope,
+                    controller = HeroCardController(viewModel.repository.heroes, bookId, hero) { refreshAfterHeroChange() },
+                    editor = editor,
+                    onOpenPlace = { key, field -> openPlace(key, field) },
+                    data = { heroCardData() },
+                    onNavigate = { chId, scId -> openSceneFromHero(chId, scId) },
+                    pickFile = { mime, cb -> pendingPick = cb; pickLauncher.launch(mime) },
+                    readUri = { uri -> readPickedFile(uri) },
+                    onClosed = { onScreenClosed(screen) },
+                ).also { openScreens[screen] = it }.show()
+            }
+            is BookScreen.Location -> {
+                if (screen.id !in DraftFields.bookLocations(bookData)) return false
+                dialog({ locationTitle(screen.id) }) { buildLocationCard(it, screen.id) }
+            }
+            BookScreen.Locations -> dialog({ getString(R.string.edit_locations_tab) }, getString(R.string.entity_add_location) to { showAddEntityDialog(EntityKind.LOCATION) }) { buildLocationsList(it); true }
+            BookScreen.Heroes -> dialog({ getString(R.string.edit_heroes_tab) }) { buildHeroesList(it); true }
+            BookScreen.Book -> dialog({ getString(R.string.edit_tabs_global_book) }) { buildGlobalFields(it); true }
+        }
+        return true
+    }
+
+    // ── FrameSheet.Host ──
+
+    override fun fillSheet(place: EditorPlace, body: ViewGroup): Boolean {
+        // Recreated with the screen: the book is on its way.
+        if (bookData == null) return unsupportedBook == null && viewModel.bookId.isNotBlank()
+        syncIndexes()
+        if (place !in EditorLayout.buttonsOf(currentTapeItem())) return false
+        when (place) {
+            EditorPlace.UNIT -> buildUnitFields(body)
+            EditorPlace.SCENE -> buildSceneFields(body)
+            EditorPlace.AUDIO -> buildAudioFields(body)
+            else -> buildChapterFields(body)
+        }
+        return true
+    }
+
+    override fun sheetStatus(): View = DraftStatusView(requireContext(), editor) { key, field -> openPlace(key, field) }
+
+    override fun sheetMessages(): View = saveResultPanel(requireContext(), editor) { key, field -> openPlace(key, field) }
+
+    override fun onSheetReady() { focusPending() }
+
+    override fun onSheetClosed() {
+        unitHeaderDuration = null
+        unitHeaderLabel = null
+        editor.saver.autosave()
+    }
+
+    /** The place of a draft field (the «Не сохранено» list, a failed check): element → place → focus. */
     private fun openPlace(key: String, field: String) {
         val p = DraftFields.parseTarget(key)
-        if (p.kind == TargetKind.HERO) {
-            if (heroCard?.heroId != p.id) {
-                selectTab(HEROES_TAB)
-                openHeroCard(DraftFields.findHero(bookData, p.id) ?: return)
+        val place = EditorLayout.placeOf(key, field)
+        if (place.group == EditorPlace.Group.BOOK) {
+            frameSheet()?.dismissAllowingStateLoss()
+            openScreen(when (p.kind) {
+                TargetKind.HERO -> BookScreen.Hero(p.id)
+                TargetKind.LOCATION -> BookScreen.Location(p.id)
+                else -> BookScreen.Book
+            })
+        } else {
+            closeScreens()
+            val here = currentTapeItem()
+            val target: TapeItem? = when (p.kind) {
+                TargetKind.PAGE -> tape.firstOrNull { it is TapeItem.Page && it.sceneId == p.id }
+                TargetKind.UNIT -> tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId && it.unit?.id == p.unitId }
+                TargetKind.SCENE -> if (here is TapeItem.Unit && here.chapterId == p.chapterId && here.sceneId == p.sceneId) here
+                    else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId }
+                else -> if (here is TapeItem.Unit && here.chapterId == p.chapterId) here
+                    else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId }
             }
-            heroCard?.focusField(field)
-            return
-        }
-        heroCard?.dismiss()
-        val here = currentTapeItem()
-        fun inScene(ch: String, sc: String) = here is TapeItem.Unit && here.chapterId == ch && here.sceneId == sc
-        val target: TapeItem? = when (p.kind) {
-            TargetKind.PAGE -> tape.firstOrNull { it is TapeItem.Page && it.sceneId == p.id }
-            TargetKind.UNIT -> tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId && it.unit?.id == p.unitId }
-            TargetKind.SCENE -> if (inScene(p.chapterId, p.sceneId)) here
-                else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId && it.sceneId == p.sceneId }
-            TargetKind.CHAPTER -> if (here is TapeItem.Unit && here.chapterId == p.chapterId) here
-                else tape.firstOrNull { it is TapeItem.Unit && it.chapterId == p.chapterId }
-            // A page has no tabs: the book and the locations are shown from a scene.
-            else -> if (here is TapeItem.Unit) here else tape.firstOrNull { it is TapeItem.Unit }
-        }
-        if (target != null && target.key != here?.key) goToTapeItem(target)
-        when (p.kind) {
-            TargetKind.BOOK -> selectTab(0)
-            TargetKind.CHAPTER -> selectTab(CHAPTER_TAB)
-            TargetKind.SCENE -> selectTab(if (field.startsWith("audio.")) AUDIO_TAB else SCENE_TAB)
-            TargetKind.UNIT -> selectTab(UNITS_TAB)
-            TargetKind.LOCATION -> selectTab(LOCATIONS_TAB)
-            else -> {}
+            if (target == null) return // the element is gone: the list offers to drop its edits
+            if (target.key != here?.key) goToTapeItem(target)
+            if (place.group == EditorPlace.Group.FRAME) openSheet(place) else {
+                frameSheet()?.dismissAllowingStateLoss()
+                if (place == EditorPlace.MORE) editor.quickMore.value = true
+                editor.quickField.value = field
+            }
         }
         editor.pendingPlace = EditorViewModel.PendingPlace(key, field)
         focusPending()
     }
 
-    /** Focus the field [openPlace] asked for once it is on screen. */
+    /** Focus the field [openPlace] asked for as soon as its place has drawn it. */
     private fun focusPending() {
-        val want = editor.pendingPlace ?: return
-        val frame = binding?.contentFrame ?: return
-        if (focusPlace(frame, DraftStore.placeOf(want.key, want.field))) editor.pendingPlace = null
+        if (editor.pendingPlace == null) return
+        focusJob?.cancel()
+        focusJob = lifecycleScope.launch {
+            repeat(20) {
+                val want = editor.pendingPlace ?: return@launch
+                val at = DraftStore.placeOf(want.key, want.field)
+                val found = openScreens.values.lastOrNull()?.focusField(want.key, want.field)
+                    ?: frameSheet()?.focus(at)
+                    ?: binding?.contentFrame?.let { focusPlace(it, at) }
+                if (found == true) { editor.pendingPlace = null; return@launch }
+                delay(50)
+            }
+            editor.pendingPlace = null
+        }
     }
 
     /** Position + seekToPosition; a page goes to the player as its media pair
      *  (_pages / page_id), like from the Navigator. */
     private fun goToTapeItem(item: TapeItem) {
+        leavePlace()
         val unitId = (item as? TapeItem.Unit)?.unit?.id
         if (item is TapeItem.Unit) {
             currentChIndex = chapters.indexOfFirst { it.chapter_id == item.chapterId }.coerceAtLeast(0)
@@ -1533,7 +1594,8 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         )
         updatePositionLabel()
         updateCarousel()
-        rebuildContent(currentTab())
+        redraw?.now()
+        frameSheet()?.refresh()
         updateTimelineSelection()
         playbackViewModel.seekToPosition(item.chapterId, item.sceneId, item.unitIndex, unitId)
     }
@@ -1542,66 +1604,54 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         return chapters.getOrNull(currentChIndex)?.scenes?.getOrNull(currentScIndex)
     }
 
-    private fun rebuildContent(tab: Int) {
+    private fun rebuildContent() {
         val b = binding ?: return
         // The same place redrawn (a save, a fresh book): the cursor and the scroll stay.
-        val key = contentKey(tab)
-        if (key == shownKey) {
-            val scroll = b.contentScroll.scrollY
-            keepFocus(b.contentFrame) { buildContent(tab) }
-            b.contentScroll.post { binding?.contentScroll?.scrollTo(0, scroll) }
-        } else buildContent(tab)
+        val key = contentKey()
+        val scroll = b.contentScroll.scrollY
+        keepFocus(b.contentFrame) { buildContent() }
+        if (key == shownKey) b.contentScroll.post { binding?.contentScroll?.scrollTo(0, scroll) }
+        else if (editor.pendingPlace == null && store.typingPlace() == null) b.contentScroll.scrollTo(0, 0)
         shownKey = key
-        focusPending()
     }
 
-    private fun buildContent(tab: Int) {
-        try {
-            val frame = binding?.contentFrame ?: return
-            frame.removeAllViews()
-            // «Сохранить» belongs to the whole draft: it is on every tab and on the pages.
-            binding?.bottomRow?.visibility = if (unsupportedBook != null || bookData == null) View.GONE else View.VISIBLE
-            // VBook 3.1 book: a final state, not an error to retry (VBOOK_FORMAT_V4.md §9).
-            unsupportedBook?.let { info ->
-                buildUnsupportedBook(frame, info)
-                binding?.entityAddButton?.visibility = View.GONE
-                return
+    /** Under the carousel: the quick block and the chips of the frame (§4); the buttons follow the element. */
+    private fun buildContent() {
+        val b = binding ?: return
+        val frame = b.contentFrame
+        frame.removeAllViews()
+        val ready = unsupportedBook == null && bookData != null
+        b.draftStatus.isVisible = ready
+        b.railFrame.isVisible = ready && !keyboardOpen()
+        if (ready) rail?.show(currentTapeItem())
+        // VBook 3.1 book: a final state, not an error to retry (VBOOK_FORMAT_V4.md §9).
+        unsupportedBook?.let { buildUnsupportedBook(frame, it); return }
+        val book = bookData ?: return
+        val ctx = frame.context
+        when (val item = currentTapeItem()) {
+            is TapeItem.Page -> buildPage(frame, item)
+            is TapeItem.Unit -> {
+                val scene = currentScene() ?: return
+                val unit = item.unit
+                val unitId = unit?.id
+                frame.addView(when {
+                    unit == null -> QuickBlock.noUnits(ctx) { showAddStructureDialog(StructureKind.UNIT) }
+                    // Without an id the fields would land in the scene.
+                    unitId == null -> readOnlyCard(ctx, getString(R.string.field_prompt), unit.image?.prompt.orEmpty())
+                    else -> QuickBlock.unit(ctx, editor, Targets.unit(item.chapterId, item.sceneId, unitId))
+                })
+                QuickBlock.chips(ctx, book, scene, unit,
+                    onHero = { openScreen(BookScreen.Hero(it)) },
+                    onLocation = { openScreen(BookScreen.Location(it)) },
+                    onProblem = { openSheet(EditorPlace.SCENE) },
+                )?.let { frame.addView(it) }
             }
-            // A page (cover / part title / epigraph / chapter title) is edited
-            // by its own panel (PATCH /pages/:pageId) — no scene/unit tabs.
-            val pos = SharedPositionManager.current.value
-            if (pos.chapterId == PAGES_CHAPTER) {
-                binding?.tabContainer?.visibility = View.GONE
-                binding?.entityAddButton?.visibility = View.GONE
-                buildPagePanel(frame, pos.sceneId)
-                return
-            }
-            binding?.tabContainer?.visibility = View.VISIBLE
-            when (tab) {
-                0 -> buildGlobalFields(frame)
-                1 -> buildChapterFields(frame)
-                2 -> buildSceneFields(frame)
-                3 -> buildFields(frame, SceneSave.SCENE_AUDIO_KEYS)
-                4 -> buildUnitFields(frame)
-                HEROES_TAB -> buildHeroesTab(frame)
-                LOCATIONS_TAB -> buildLocationsFields(frame)
-            }
-            // Entity tables (characters/voices/locations) and structure tabs
-            // (chapters/scenes/units) get the floating "+" overlay button —
-            // hidden on every other tab.
-            binding?.entityAddButton?.visibility =
-                if (tab in ENTITY_TABS || tab in STRUCTURE_TABS) View.VISIBLE else View.GONE
-            // Update scroll indicators after rebuilding
-            updateTabScrollIndicators()
-        } catch (e: Exception) {
-            Log.e("EditFragment", "rebuildContent error", e)
-            val ctx = binding?.contentFrame?.context ?: return
-            binding?.contentFrame?.addView(TextView(ctx).apply {
-                text = "Error: ${e.message}"
-                setPadding(0, 24, 0, 0)
-            })
+            null -> {}
         }
     }
+
+    private fun keyboardOpen(): Boolean = binding?.root?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+        ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
 
     private fun buildUnitFields(parent: ViewGroup) {
         val sc = currentScene() ?: return
@@ -1623,16 +1673,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            // End padding aligns the right-side duration with the VISIBLE chevron
-            // icon of the property tabs (web parity — the web aligns by the SVG
-            // glyph, not the button box): tabScrollRight is 36dp with a 24dp icon
-            // centered (6dp inset each side), and the chevron glyph's rightmost
-            // point is at x=16 of its 24dp viewport, i.e. 8dp in from the icon's
-            // right edge → the glyph ends 6 + 8 = 14dp in from the tabs panel
-            // (which itself is 8dp from the screen edge). contentScroll has an 8dp
-            // end margin, so 14dp end padding puts the duration's right edge on
-            // the glyph line (22dp from the edge).
-            setPadding(0, 16, 14, 4)
+            setPadding(0, ctx.dp(4), 0, ctx.dp(4))
         }
         val title = TextView(ctx).apply {
             textSize = 14f
@@ -1649,35 +1690,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             ).apply {
                 val dm = resources.displayMetrics
                 marginStart = (4 * dm.density + 0.5f).toInt()
-            }
-        }
-        // Unit delete — sits at the right of the header, before the clock/duration
-        // (web parity: the delete button leads the section label group).
-        val delBtn = ImageButton(ctx).apply {
-            contentDescription = getString(R.string.structure_delete_unit)
-            setImageResource(R.drawable.ic_remove)
-            val dm = resources.displayMetrics
-            val sz = (24 * dm.density + 0.5f).toInt()
-            val pad = (5 * dm.density + 0.5f).toInt()
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                marginEnd = (6 * dm.density + 0.5f).toInt()
-            }
-            val errorColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorError)
-            val errorContainerColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorErrorContainer)
-            imageTintList = android.content.res.ColorStateList.valueOf(errorColor)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = (5 * dm.density + 0.5f).toInt().toFloat()
-                setColor(errorContainerColor)
-                setStroke((1 * dm.density + 0.5f).toInt(), errorColor)
-            }
-            setPadding(pad, pad, pad, pad)
-            stateListAnimator = null
-            setOnClickListener {
-                val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return@setOnClickListener
-                val scId = sc.scene_id ?: return@setOnClickListener
-                val iuId = u.id ?: return@setOnClickListener
-                showDeleteStructureConfirm(StructureKind.UNIT, chId, scId, iuId)
             }
         }
         val clock = ImageView(ctx).apply {
@@ -1702,7 +1714,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                 marginStart = (2 * dm.density + 0.5f).toInt()
             }
         }
-        meta.addView(delBtn)
         meta.addView(clock)
         meta.addView(dur)
         header.addView(title)
@@ -1718,26 +1729,30 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         // text is editable
         val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
         val target = Targets.unit(chId, sc.scene_id ?: return, u.id ?: return)
-        ll.addView(draftCard(ctx, target, "text"))
+        ll.addView(draftCard(ctx, editor, target, "text", multiline = true))
+        fullTextNotice(ctx, chId, sc)?.let { ll.addView(it) }
 
-        // Audio section
+        // The prompt, the action and the shot are in the quick block only (П2).
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
-        listOf("audio.speaker", "audio.text").forEach { ll.addView(draftCard(ctx, target, it)) }
-
-        // Image section
+        listOf("audio.speaker", "audio.text").forEach { ll.addView(draftCard(ctx, editor, target, it)) }
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_image)))
-        listOf("image.shot", "image.prompt", "image.negative").forEach { key ->
-            ll.addView(draftCard(ctx, target, key, maxLength = if (key == "image.prompt") store.promptLimit else null))
-        }
-
-        // Video section
-        ll.addView(sectionLabel(ctx, getString(R.string.edit_section_video)))
-        ll.addView(draftCard(ctx, target, "video.action", maxLength = store.promptLimit))
+        ll.addView(draftCard(ctx, editor, target, "image.negative"))
 
         parent.addView(ll)
     }
 
-    /** Units-tab header text: «Модуль {idx}/{total} • {dur} с» — the duration is
+    /** «Текст озвучки правился вручную…» — only when the server says that the texts differ (§6.6). */
+    private fun fullTextNotice(ctx: Context, chapterId: String, scene: Scene): View? {
+        val sceneId = scene.scene_id ?: return null
+        // true, null (a dialogue scene) and absent (an older backend) → nothing to offer
+        if (scene.full_text_in_sync != false) return null
+        val bookId = viewModel.bookId
+        return FullTextNotice(ctx, editor, chapterId, sceneId, lifecycleScope,
+            rebuild = { viewModel.repository.rebuildFullText(bookId, chapterId, sceneId) },
+            onChanged = { reloadEntityTable(); viewModel.markUnsavedChanges() })
+    }
+
+    /** The header of the «Модуль» sheet: «Модуль {idx}/{total} • {dur} с» — the duration is
      *  the current unit's timing (end − start) and is recomputed on every timing
      *  change (drag preview, save, reset, reload). */
     private fun updateUnitHeaderLabel() {
@@ -1760,10 +1775,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     // ======================================================
-    // VBook 4 heroes — «Герои» tab, hero card, scene looks, 3.1 state
+    // VBook 4 heroes — «Герои», hero card, scene looks, 3.1 state
     // ======================================================
     // Web twin: pages/EditPage.tsx buildHeroesPanel / buildSceneLooks,
-    // features/heroes/{HeroesPanel,HeroCard,BookProblems}.tsx. Building the tab
+    // features/heroes/{HeroesPanel,HeroCard,BookProblems}.tsx. Building the list
     // calls no API; opening a card READS the candidate list only; every write
     // is an explicit action and is followed by a fresh GET /book.
 
@@ -1777,12 +1792,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         )
     }
 
-    private fun buildHeroesTab(parent: ViewGroup) {
+    private fun buildHeroesList(parent: ViewGroup) {
         val ctx = parent.context
         val bd = bookData ?: return
         HeroesPanel.build(
             ctx, parent, bd.heroList(), bd.heroIssues(),
-            onOpen = { openHeroCard(it) },
+            onOpen = { openScreen(BookScreen.Hero(it.id)) },
             onAdd = { showAddHeroDialog() },
             onDeleteBroken = { confirmDeleteBroken(it) },
         )
@@ -1791,36 +1806,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     /** Re-read GET /book after a hero action; the open card follows the fresh hero. */
     private suspend fun refreshAfterHeroChange() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        store.markBookStale() // the read below may fail: «Сохранить» needs the new rev
+        store.markBookStale() // the read below may fail: the next save needs the new rev
         val fresh = runCatching { readBook(bookId) }.getOrNull() ?: return
         if (viewModel.bookId != bookId) return
         acceptBook(fresh)
         viewModel.repository.notifyBookChanged(bookId)
         viewModel.markUnsavedChanges()
-    }
-
-    private fun openHeroCard(hero: Hero) {
-        val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
-        heroCard?.dismiss()
-        editor.openHeroId = hero.id
-        val controller = HeroCardController(viewModel.repository.heroes, bookId, hero) { refreshAfterHeroChange() }
-        var card: HeroCardDialog? = null
-        card = HeroCardDialog(
-            ctx = requireContext(),
-            scope = lifecycleScope,
-            controller = controller,
-            editor = editor,
-            onSave = { saveDraft() },
-            onOpenPlace = { key, field -> openPlace(key, field) },
-            data = { heroCardData() },
-            onNavigate = { chId, scId -> openSceneFromHero(chId, scId) },
-            pickFile = { mime, cb -> pendingPick = cb; pickLauncher.launch(mime) },
-            readUri = { uri -> readPickedFile(uri) },
-            // Closed by the person; a recreated screen opens it again (openHeroId stays).
-            onClosed = { if (heroCard === card) { heroCard = null; editor.openHeroId = null } },
-        )
-        heroCard = card
-        card.show()
     }
 
     /** (name, mime, bytes) of a picked file — at most 20 MB (the backend upload limit). */
@@ -1841,10 +1832,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
     /** «Where the look is in effect» → the scene in the editor. */
     private fun openSceneFromHero(chapterId: String, sceneId: String?) {
+        editor.pendingPlace = null
         val ch = chapters.firstOrNull { it.chapter_id == chapterId } ?: return
         val sc = (ch.scenes ?: emptyList()).firstOrNull { it.scene_id == sceneId } ?: ch.scenes?.firstOrNull() ?: return
         SharedPositionManager.navigateTo(chapterId = chapterId, sceneId = sc.scene_id, unitId = sc.units?.firstOrNull()?.id, chunkId = null, unitIndex = 0)
-        selectTab(SCENE_TAB)
+        closeScreens()
+        openSheet(EditorPlace.SCENE)
     }
 
     private fun showAddHeroDialog() {
@@ -1900,7 +1893,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
                     dlg.dismiss()
                     refreshAfterHeroChange()
                     val newId = res.hero_id ?: id.trim()
-                    bookData?.heroList()?.let { HeroModel.findHero(it, newId) }?.let { openHeroCard(it) }
+                    if (DraftFields.findHero(bookData, newId) != null) openScreen(BookScreen.Hero(newId))
                 } catch (e: Exception) {
                     val known = (e as? HeroApiError)?.error?.let { mapOf("hero_exists" to "hero_id_taken", "reserved_id" to "hero_id_reserved")[it] }
                     errorView.text = known?.let { ctx.heroStr(it) } ?: ctx.uiText(HeroCardLogic.errorText(e))
@@ -1934,7 +1927,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             .show()
     }
 
-    /** Book problems on the Scene tab: unknown_participant with a link to every scene that names it. */
+    /** Book problems in «Сцена»: unknown_participant with a link to every scene that names it. */
     private fun buildBookProblems(parent: ViewGroup) {
         val ctx = parent.context
         val unknown = HeroModel.unknownParticipants(bookData?.heroIssues() ?: emptyList())
@@ -2044,9 +2037,11 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         unsupportedBook = info
         bookData = null
         chapters = emptyList()
-        heroCard?.dismiss()
+        closePlaces()
         binding?.errorText?.visibility = View.GONE
-        rebuildContent(currentTab())
+        binding?.trackMissing?.visibility = View.GONE
+        updateCarousel()
+        redraw?.now()
         return true
     }
 
@@ -2085,70 +2080,47 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         parent.addView(col)
     }
 
+    /** The name as typed; without one — the id. */
+    private fun locationTitle(id: String): String = store.fieldValue(Targets.location(id), "name").trim().ifEmpty { id }
 
-    private fun buildLocationsFields(parent: ViewGroup) {
+    /** The list: a row opens the card of the location. Ids are the keys of locations.json — the backend addresses them so. */
+    private fun buildLocationsList(parent: ViewGroup) {
         val ctx = parent.context
-        val bd = bookData
-        // Locations come at the top level from the API (separate locations.json),
-        // not from bible.locations. Fallback to bible.locations for legacy data.
-        val locations = DraftFields.bookLocations(bd)
-
-        val ll = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 8)
-        }
-
-        if (locations.isEmpty()) {
-            ll.addView(TextView(ctx).apply {
-                text = getString(R.string.edit_no_locations)
-                textSize = 13f
-                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-                setPadding(0, 8, 0, 8)
+        val list = column(ctx)
+        parent.addView(list)
+        val ids = DraftFields.bookLocations(bookData).keys
+        if (ids.isEmpty()) list.addView(hint(ctx, getString(R.string.edit_no_locations)).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(8)) })
+        for (id in ids) list.addView(MaterialCardView(ctx).apply {
+            layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.bottomMargin = ctx.dp(8) }
+            radius = ctx.dp(12).toFloat()
+            setContentPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(10))
+            addView(column(ctx).apply {
+                addView(label(ctx, locationTitle(id), 16f, bold = true))
+                addView(hint(ctx, id))
+                val description = store.fieldValue(Targets.location(id), "description").trim()
+                if (description.isNotEmpty()) addView(label(ctx, description, 13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
             })
-        } else {
-            locations.keys.forEach { key ->
-                val card = MaterialCardView(ctx).apply {
-                    layoutParams = ViewGroup.MarginLayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).also { it.setMargins(0, 0, 0, 6) }
-                    radius = 12f
-                    cardElevation = 1f
-                    setContentPadding(12, 8, 12, 8)
-                }
+            rippled()
+            setOnClickListener { openScreen(BookScreen.Location(id)) }
+        })
+    }
 
-                val inner = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                }
-
-                // Use the map key (== location id) consistently — the backend
-                // PATCH indexes locations by the locations.json map key.
-                val locId = key
-                // Header row: location id (read-only, bold) + delete button (web parity)
-                inner.addView(entityCardHead(ctx, locId) {
-                    showDeleteConfirmDialog(EntityKind.LOCATION, locId)
-                })
-
-                val target = Targets.location(locId)
-                inner.addView(draftCard(ctx, target, "name", boldValue = true))
-                inner.addView(draftCard(ctx, target, "description"))
-
-                // ── Global environment template ──
-                inner.addView(TextView(ctx).apply {
-                    text = getString(R.string.field_environment)
-                    textSize = 12f
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSecondary))
-                    setPadding(0, 8, 0, 4)
-                })
-                DraftFields.LOCATION_ENV_KEYS.forEach { inner.addView(draftCard(ctx, target, "environment.$it")) }
-
-                card.addView(inner)
-                ll.addView(card)
-            }
-        }
-
-        parent.addView(ll)
+    /** The card of one location; false — it is not in the book any more. */
+    private fun buildLocationCard(parent: ViewGroup, id: String): Boolean {
+        if (id !in DraftFields.bookLocations(bookData)) return false
+        val ctx = parent.context
+        val target = Targets.location(id)
+        val card = column(ctx)
+        card.addView(readOnlyCard(ctx, getString(R.string.entity_id), id))
+        card.addView(draftCard(ctx, editor, target, "name", boldValue = true))
+        card.addView(draftCard(ctx, editor, target, "description", multiline = true))
+        card.addView(sectionLabel(ctx, getString(R.string.field_environment)))
+        DraftFields.LOCATION_ENV_KEYS.forEach { card.addView(draftCard(ctx, editor, target, "environment.$it")) }
+        card.addView(button(ctx, getString(R.string.entity_delete)) { showDeleteConfirmDialog(EntityKind.LOCATION, id) }.apply {
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
+        })
+        parent.addView(card)
+        return true
     }
 
     private fun buildGlobalFields(parent: ViewGroup) {
@@ -2175,15 +2147,15 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         // ── Section: Book Metadata ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_tabs_global_book)))
 
-        listOf("title", "author", "language").forEach { ll.addView(draftCard(ctx, Targets.BOOK, it)) }
+        listOf("title", "author", "language").forEach { ll.addView(draftCard(ctx, editor, Targets.BOOK, it)) }
 
         // ── Section: World (Bible) ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_tabs_global_world)))
-        listOf("country", "epoch", "render_style", "lighting_default").forEach { ll.addView(draftCard(ctx, Targets.BOOK, it)) }
+        listOf("country", "epoch", "render_style", "lighting_default").forEach { ll.addView(draftCard(ctx, editor, Targets.BOOK, it)) }
 
         // ── Section: Audio / Narration Voice ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_audio)))
-        ll.addView(draftCard(ctx, Targets.BOOK, "narration_voice"))
+        ll.addView(draftCard(ctx, editor, Targets.BOOK, "narration_voice"))
 
         // ── Section: Book cover (VBOOK_V5_API.md §3) ──
         ll.addView(sectionLabel(ctx, getString(R.string.cover_section)))
@@ -2215,7 +2187,10 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             // On the cover's own panel there is nowhere to go.
             if (showOpen) row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
                 text = getString(R.string.cover_open)
-                setOnClickListener { SharedPositionManager.navigateTo(chapterId = PAGES_CHAPTER, sceneId = cover.page_id) }
+                setOnClickListener {
+                    closeScreens()
+                    SharedPositionManager.navigateTo(chapterId = PAGES_CHAPTER, sceneId = cover.page_id)
+                }
             })
             row.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
                 text = getString(R.string.cover_delete)
@@ -2232,53 +2207,25 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         return card
     }
 
-    /** The page panel in place of the property tabs (web `PageEditor.tsx`): the
-     *  page fields and the cover / title page actions; saved with the whole draft. */
-    private fun buildPagePanel(parent: ViewGroup, pageId: String?) {
+    /** A page (cover / part title / epigraph / chapter title): its fields are all in the quick block (§4.3). */
+    private fun buildPage(parent: ViewGroup, item: TapeItem.Page) {
         val ctx = parent.context
-        val bd = bookData ?: return
-        val page = bd.findPage(pageId)
-        val ll = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 8)
-        }
-        parent.addView(ll)
-        ll.addView(sectionLabel(ctx, page?.display_label?.takeIf { it.isNotBlank() } ?: getString(R.string.page_editor_title)))
+        val page = bookData?.findPage(item.sceneId)
         if (!pageEditorAvailable(page) || page == null) {
-            ll.addView(readOnlyCard(ctx, "page_id", pageId ?: "—"))
+            parent.addView(readOnlyCard(ctx, "page_id", item.sceneId))
             return
         }
-        val target = Targets.page(page.page_id)
-        ll.addView(draftCard(ctx, target, "text", multiline = true))
-        val audioText = draftCard(ctx, target, "audioText", multiline = true)
-        val voice = draftCard(ctx, target, "voice")
-        ll.addView(android.widget.CheckBox(ctx).apply {
-            text = getString(R.string.page_no_audio)
-            bindDraftFlag(store, target, "noAudio") { off ->
-                audioText.isVisible = !off
-                voice.isVisible = !off
+        parent.addView(QuickBlock.page(ctx, editor, Targets.page(page.page_id)) {
+            when (page.kind) {
+                "cover" -> coverActionsCard(ctx, showOpen = false)
+                "chapter_title" -> item.ownerChapterId?.let { rebuildTitleButton(ctx, it) }
+                else -> null
             }
         })
-        ll.addView(ConflictNote(ctx, editor, target, "noAudio"))
-        ll.addView(audioText)
-        ll.addView(voice)
-        ll.addView(draftCard(ctx, target, "style"))
-        ll.addView(draftCard(ctx, target, "prompt", multiline = true, maxLength = store.promptLimit))
-        ll.addView(draftCard(ctx, target, "hold"))
-        ll.addView(TextView(ctx).apply {
-            text = getString(R.string.page_hold_hint)
-            textSize = 11f
-        })
-        when (page.kind) {
-            "cover" -> ll.addView(coverActionsCard(ctx, showOpen = false))
-            "chapter_title" -> (currentTapeItem() as? TapeItem.Page)?.ownerChapterId?.let { chapterId ->
-                ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
-                    text = getString(R.string.title_page_rebuild)
-                    setOnClickListener { confirmRebuildTitlePage(chapterId) }
-                })
-            }
-        }
     }
+
+    private fun rebuildTitleButton(ctx: Context, chapterId: String): View =
+        button(ctx, getString(R.string.title_page_rebuild)) { confirmRebuildTitlePage(chapterId) }
 
     private fun showAddCoverDialog() {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return
@@ -2380,215 +2327,61 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             .show()
     }
 
-    private fun scrollTabs(direction: Int) {
-        val tabLayout = binding?.propertyTabs ?: return
-        val selectedTab = tabLayout.selectedTabPosition
-        val newPos = (selectedTab + direction).coerceIn(0, tabLayout.tabCount - 1)
-        tabLayout.getTabAt(newPos)?.select()
-    }
-
-    /** Center the selected tab in the scrollable tab strip. TabLayout's own
-     *  scroll-to-selected pins the tab to the viewport edge; this scrolls the
-     *  strip so the selected tab sits in the horizontal center. If the strip
-     *  isn't laid out yet (tab/viewport width 0), retry on the next frame. */
-    private fun centerSelectedTab() {
-        val tabLayout = binding?.propertyTabs ?: return
-        val tab = tabLayout.getTabAt(tabLayout.selectedTabPosition)?.view ?: return
-        if (tab.width <= 0 || tabLayout.width <= 0) {
-            tabLayout.post { centerSelectedTab() }
-            return
-        }
-        // tab.left is relative to the scrollable strip, so the scroll position
-        // that puts the tab's center at the viewport's center is:
-        //   tab.left + tab.width/2 − viewport/2 = tab.left − (viewport − tab.width)/2
-        val target = tab.left - (tabLayout.width - tab.width) / 2
-        tabLayout.smoothScrollTo(target.coerceAtLeast(0), 0)
-        updateTabScrollIndicators()
-    }
-
-    private fun updateTabScrollIndicators() {
-        val b = binding ?: return
-        val tabLayout = b.propertyTabs
-        val canScrollLeft = tabLayout.canScrollHorizontally(-1)
-        val canScrollRight = tabLayout.canScrollHorizontally(1)
-        b.tabScrollLeft.isEnabled = canScrollLeft
-        b.tabScrollLeft.alpha = if (canScrollLeft) 1.0f else 0.3f
-        b.tabScrollRight.isEnabled = canScrollRight
-        b.tabScrollRight.alpha = if (canScrollRight) 1.0f else 0.3f
-    }
-
-    /** Chapter tab — a dedicated chapter-level component. Currently shows the
-     *  chapter id + title; future chapter-level data (passport overrides, other
-     *  chapter parameters) belongs here, NOT in the Scene tab. */
+    /** «Глава»: its fields, the title page, adding and deleting a chapter (П8). */
     private fun buildChapterFields(parent: ViewGroup) {
         val ctx = parent.context
-        val ch = chapters.getOrNull(currentChIndex)
-        val ll = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 8)
-        }
-
-        // ── Section: General chapter parameters ──
+        val ch = chapters.getOrNull(currentChIndex) ?: return
+        val chId = ch.chapter_id ?: return
+        val ll = column(ctx)
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_chapter_general)))
-        // chapter_id is a read-only system field (kept in JSON style)
-        ll.addView(readOnlyCard(ctx, "chapter_id", ch?.chapter_id ?: "—"))
-        if (ch != null) {
-            // Header row with delete (chapter may not be removed while it is
-            // the only chapter — the backend guards that).
-            ll.addView(entityCardHead(ctx, ch.chapter_id ?: "") {
-                val chId = ch.chapter_id ?: return@entityCardHead
-                showDeleteStructureConfirm(StructureKind.CHAPTER, chId, null, chId)
-            })
-            // VBook 5: the stored field is `title` (web parity).
-            ch.chapter_id?.let { ll.addView(draftCard(ctx, Targets.chapter(it), "title")) }
-            // The title page is rebuilt only by this explicit action (§3): renaming
-            // the chapter never touches a manually edited title page.
-            ll.addView(com.google.android.material.button.MaterialButton(ctx, null).apply {
-                text = getString(R.string.title_page_rebuild)
-                setOnClickListener { ch.chapter_id?.let { confirmRebuildTitlePage(it) } }
-            })
-        }
-
+        ll.addView(readOnlyCard(ctx, "chapter_id", chId))
+        ll.addView(draftCard(ctx, editor, Targets.chapter(chId), "title"))
+        ch.display_label?.takeIf { it.isNotBlank() }?.let { ll.addView(readOnlyCard(ctx, getString(R.string.page_editor_title), it)) }
+        // The title page is rebuilt only by this explicit action (VBOOK_V5_API.md §3).
+        if (ch.title_page != null) ll.addView(rebuildTitleButton(ctx, chId))
+        ll.addView(button(ctx, getString(R.string.structure_add_chapter)) { showAddStructureDialog(StructureKind.CHAPTER) })
+        ll.addView(button(ctx, getString(R.string.structure_remove_chapter)) { showDeleteStructureConfirm(StructureKind.CHAPTER, chId, null, chId) }.apply {
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
+            // The last chapter of a book cannot be deleted (the server answers 400).
+            isEnabled = chapters.size > 1
+            alpha = if (isEnabled) 1f else 0.4f
+        })
         parent.addView(ll)
     }
 
     private fun buildSceneFields(parent: ViewGroup) {
         val ctx = parent.context
         val sc = currentScene() ?: return
-        val ll = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 8)
-        }
-
-        // ── Section: General scene parameters ──
-        ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_general)))
-        // Header row with delete (scene may not be removed while it is the only
-        // scene of its chapter — the backend guards that).
-        val chId = chapters.getOrNull(currentChIndex)?.chapter_id
-        val scId = sc.scene_id
-        if (chId != null && scId != null) {
-            ll.addView(entityCardHead(ctx, scId) {
-                showDeleteStructureConfirm(StructureKind.SCENE, chId, null, scId)
-            })
-        }
-        // scene_id is a read-only system field (kept in JSON style)
-        ll.addView(readOnlyCard(ctx, "scene_id", sc.scene_id ?: "—"))
-        val target = Targets.scene(chId ?: return, scId ?: return)
-        listOf("scene_title", "type", "style").forEach { ll.addView(draftCard(ctx, target, it)) }
-
-        // ── Book problems: scene participants that are no hero (unknown_participant) ──
+        val ll = column(ctx)
+        // Scene participants that are no hero (unknown_participant)
         buildBookProblems(ll)
+        ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_general)))
+        ll.addView(readOnlyCard(ctx, "scene_id", sc.scene_id ?: "—"))
+        parent.addView(ll)
+        val target = Targets.scene(chapters.getOrNull(currentChIndex)?.chapter_id ?: return, sc.scene_id ?: return)
+        listOf("scene_title", "type", "style").forEach { ll.addView(draftCard(ctx, editor, target, it)) }
 
-        // ── Section: Characters (participants + looks + one-off look patch) ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_characters)))
+        ll.addView(draftCard(ctx, editor, target, "participants"))
         buildSceneLooks(ll, sc)
-        ll.addView(draftCard(ctx, target, "participants"))
         // Per-scene passport overrides: they replace the GLOBAL passport for THIS scene only.
         ll.addView(SceneLookPatchView(ctx, editor, target))
 
-        // ── Section: Location ──
         ll.addView(sectionLabel(ctx, getString(R.string.edit_section_scene_location)))
         listOf("location.id", "env.time", "env.lighting", "env.weather", "env.mood", "env.atmosphere", "env.country", "env.epoch")
-            .forEach { ll.addView(draftCard(ctx, target, it)) }
-
-        parent.addView(ll)
+            .forEach { ll.addView(draftCard(ctx, editor, target, it)) }
     }
 
-    private fun sectionLabel(ctx: Context, text: String): View = TextView(ctx).apply {
-        this.text = text
-        textSize = 14f
-        typeface = android.graphics.Typeface.DEFAULT_BOLD
-        setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSecondary))
-        setPadding(0, 16, 0, 4)
-    }
-
-    /** Scene-level fields of the Audio tab. */
-    private fun buildFields(parent: ViewGroup, keys: List<String>) {
+    /** «Аудио» — the voice and the voice text of the scene. */
+    private fun buildAudioFields(parent: ViewGroup) {
         val ctx = parent.context
         val chId = chapters.getOrNull(currentChIndex)?.chapter_id ?: return
-        val scId = currentScene()?.scene_id ?: return
-        val ll = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 8)
-        }
-        keys.forEach { ll.addView(draftCard(ctx, Targets.scene(chId, scId), it)) }
+        val sc = currentScene() ?: return
+        val target = Targets.scene(chId, sc.scene_id ?: return)
+        val ll = column(ctx)
+        SceneSave.SCENE_AUDIO_KEYS.forEach { ll.addView(draftCard(ctx, editor, target, it, multiline = it == "audio.full_text")) }
+        fullTextNotice(ctx, chId, sc)?.let { ll.addView(it) }
         parent.addView(ll)
-    }
-
-    private fun readOnlyCard(ctx: Context, label: String, value: String, boldValue: Boolean = false): View {
-        val til = TextInputLayout(ctx).apply {
-            hint = label
-            isHintEnabled = true
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-        }
-        val et = TextInputEditText(ctx).apply {
-            setText(value)
-            textSize = 14f
-            if (boldValue) {
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-            setPadding(12, 10, 12, 10)
-            setTextIsSelectable(true)
-            isLongClickable = true
-            showSoftInputOnFocus = false
-        }
-        til.addView(et)
-        return MaterialCardView(ctx).apply {
-            layoutParams = ViewGroup.MarginLayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).also { it.setMargins(0, 0, 0, 8) }
-            radius = 12f
-            cardElevation = 2f
-            addView(til)
-        }
-    }
-
-    /** The input of one draft field with its conflict note. The text lives in the draft only:
-     *  the input follows it and writes to it ([bindDraft]). Technical keys keep their JSON name. */
-    private fun draftCard(
-        ctx: Context, target: String, field: String,
-        multiline: Boolean = false, boldValue: Boolean = false, maxLength: Int? = null,
-    ): View {
-        val til = TextInputLayout(ctx).apply {
-            hint = draftLabels(ctx).fieldLabel(target, field)
-            isHintEnabled = true
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            // Backend-served frame-prompt limit: live character counter + typing
-            // stops at it (the server rejects over-limit saves).
-            if (maxLength != null) {
-                setCounterEnabled(true)
-                setCounterMaxLength(maxLength)
-            }
-        }
-        val et = TextInputEditText(ctx).apply {
-            textSize = 14f
-            if (multiline || store.fieldValue(target, field).length > 80) {
-                minLines = 3
-                gravity = android.view.Gravity.TOP or android.view.Gravity.START
-            }
-            if (boldValue) {
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-            setPadding(12, 10, 12, 10)
-            bindDraft(store, target, field, maxLength)
-        }
-        til.addView(et)
-        val card = MaterialCardView(ctx).apply {
-            layoutParams = ViewGroup.MarginLayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).also { it.setMargins(0, 0, 0, 8) }
-            radius = 12f
-            cardElevation = 2f
-            addView(til)
-        }
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(card)
-            addView(ConflictNote(ctx, editor, target, field))
-        }
     }
 
     private fun simpleWatcher(onChange: (String) -> Unit): android.text.TextWatcher {
@@ -2601,18 +2394,6 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         }
     }
 
-    /** «Сохранить» — the whole draft of the book; a failed check opens its first field. */
-    private fun saveDraft() {
-        if (store.count == 0) return
-        binding?.errorText?.visibility = View.GONE
-        lifecycleScope.launch {
-            val writes = editor.saver.writes
-            val report = editor.saver.save()
-            if (editor.saver.writes != writes) viewModel.markUnsavedChanges()
-            report.issues.firstOrNull()?.let { openPlace(it.key, it.field) }
-        }
-    }
-
     private fun showError(message: String) {
         binding?.errorText?.apply {
             text = message
@@ -2621,9 +2402,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
     }
 
     override fun onDestroyView() {
-        // The card comes back with the screen: openHeroId is cleared only by the person.
-        heroCard.also { heroCard = null }?.dismiss()
-        // Nobody follows the book from here on: «Сохранить» reads it again first.
+        // The screens come back with the view: EditorViewModel.screens is changed only by the person.
+        openScreens.values.toList().also { openScreens.clear() }.forEach { it.dismiss() }
+        focusJob?.cancel()
+        rail = null
+        redraw = null
+        // Nobody follows the book from here on: the next save reads it again first.
         store.markBookStale()
         stopPlayback()
         playbackJob?.cancel()
@@ -2650,12 +2434,14 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
             return
         }
         val (chId, scId) = mediaPair() ?: return
+        var missing = false // 404 — «audio not ready»; any other failure says nothing about the narration
 
         try {
             val waveformJob = lifecycleScope.launch {
                 try {
                     waveformData = viewModel.repository.getSceneWaveform(bookId, chId, scId, buildId)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    missing = (e as? retrofit2.HttpException)?.code() == 404
                     waveformData = null
                 }
             }
@@ -2672,6 +2458,7 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
 
             val wd = waveformData
             val td = timingData
+            b.trackMissing.isVisible = missing
 
             if (wd != null && td != null) {
                 audioDurationMs = (wd.duration_sec * 1000).toLong()
@@ -2704,9 +2491,12 @@ class EditFragment : Fragment(R.layout.fragment_edit) {
         timingData = null
         originalTimings = null
         binding?.timelinePanel?.isVisible = false
+        binding?.trackMissing?.isVisible = false // a page without narration is complete as it is
         if (bookData?.findPage(pageId)?.audio == null) return
         val wd = runCatching {
             viewModel.repository.getSceneWaveform(bookId, PAGES_CHAPTER, pageId, buildId)
+        }.onFailure {
+            if (currentPageId() == pageId) binding?.trackMissing?.isVisible = (it as? retrofit2.HttpException)?.code() == 404
         }.getOrNull() ?: return
         val b = binding ?: return
         if (currentPageId() != pageId) return

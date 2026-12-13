@@ -70,6 +70,23 @@ class DraftStore(private val storage: DraftStorage) {
     private var inflight: Map<String, String> = emptyMap()
     private var stale = false
 
+    // ── The field being typed into (§6.5: it is not sent meanwhile) ──────
+    private var typing: Pair<Any, () -> String?>? = null
+
+    /** The place (`target|field`) of the text field with the focus; null — none, or it is not a draft field. */
+    fun typingPlace(): String? = typing?.second?.invoke()
+
+    /** A field lost the focus: the trigger of the automatic save. */
+    var onFieldLeft: () -> Unit = {}
+
+    fun fieldEntered(owner: Any, place: () -> String?) { typing = owner to place }
+
+    fun fieldLeft(owner: Any) {
+        if (typing?.first !== owner) return
+        typing = null
+        onFieldLeft()
+    }
+
     private fun isSending(key: String, field: String) = inflightKey == key && field in inflight
 
     // ── Changes ──────────────────────────────────────────────────────────

@@ -55,9 +55,9 @@ class WaveformView @JvmOverloads constructor(
 
     private val timeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = themeTextColor()
-        // 14sp — matches the edit content field text ("table under the tabs").
+        // Under the wave, next to the fields of the quick block.
         textSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
         )
         textAlign = Paint.Align.CENTER
     }
@@ -142,7 +142,8 @@ class WaveformView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
-        val h = height.toFloat()
+        // The times stand under the wave, not over it (web parity).
+        val h = height - timeTextPaint.textSize * 1.4f
         if (w <= 0 || h <= 0) return
 
         val pad = 12f
@@ -157,7 +158,7 @@ class WaveformView @JvmOverloads constructor(
             drawHandles(canvas, drawLeft, drawWidth, midY, h)
         }
         drawPlayhead(canvas, drawLeft, drawWidth, h)
-        if (selectionEnabled) drawTimeLabels(canvas, drawLeft, drawWidth, h)
+        drawTimes(canvas, drawLeft, drawRight)
     }
 
     private fun drawWaveform(canvas: Canvas, left: Float, drawWidth: Float, midY: Float) {
@@ -218,36 +219,16 @@ class WaveformView @JvmOverloads constructor(
         canvas.drawLine(px - triangleSize, -triangleSize, px + triangleSize, -triangleSize, playheadPaint)
     }
 
-    private fun drawTimeLabels(canvas: Canvas, left: Float, drawWidth: Float, h: Float) {
-        val selLeft = left + msToX(selectionStartMs, drawWidth)
-        val selRight = left + msToX(selectionEndMs, drawWidth)
-
-        val startLabel = formatMs(selectionStartMs)
-        val endLabel = formatMs(selectionEndMs)
-
-        val labelY = h - 6f
-        val w = width.toFloat()
-
-        // Start label: outside the range, to the left of its left border
-        // (right-aligned). Clamped so it never falls off the left edge when the
-        // range is expanded over the whole audio.
+    /** The range of the unit on the left, the whole length on the right. */
+    private fun drawTimes(canvas: Canvas, left: Float, right: Float) {
+        if (totalDurationMs <= 0) return
+        val y = height - timeTextPaint.textSize * 0.3f
+        if (selectionEnabled) {
+            timeTextPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("${formatMs(selectionStartMs)} – ${formatMs(selectionEndMs)}", left, y, timeTextPaint)
+        }
         timeTextPaint.textAlign = Paint.Align.RIGHT
-        val startX = Math.max(selLeft - 6f, timeTextPaint.measureText(startLabel))
-        canvas.drawText(startLabel, startX, labelY, timeTextPaint)
-
-        // End label: outside the range, to the right of its right border
-        // (left-aligned). Clamped so it never falls off the right edge when the
-        // range is expanded over the whole audio.
-        timeTextPaint.textAlign = Paint.Align.LEFT
-        val endX = Math.max(
-            Math.min(selRight + 6f, w - timeTextPaint.measureText(endLabel)),
-            startX
-        )
-        canvas.drawText(endLabel, endX, labelY, timeTextPaint)
-
-        val totalLabel = formatMs(totalDurationMs)
-        timeTextPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(totalLabel, left + 2f, 16f, timeTextPaint)
+        canvas.drawText(formatMs(totalDurationMs), right, y, timeTextPaint)
     }
 
     private fun formatMs(ms: Long): String {

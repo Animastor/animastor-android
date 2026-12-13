@@ -140,11 +140,20 @@ internal fun field(
     }
 }
 
+/** The text of a button without a fill: burgundy on the light theme, gold on the dark one, where burgundy cannot be read. */
+private fun actionColor(ctx: Context): Int {
+    val surface = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSurface, 0xFFFFFFFF.toInt())
+    return listOf(com.google.android.material.R.attr.colorPrimary, com.google.android.material.R.attr.colorSecondary)
+        .map { MaterialColors.getColor(ctx, it, 0xFF808080.toInt()) }
+        .maxByOrNull { androidx.core.graphics.ColorUtils.calculateContrast(it, surface) }!!
+}
+
 internal fun button(ctx: Context, text: String, outlined: Boolean = true, onClick: (View) -> Unit): MaterialButton {
     val style = if (outlined) com.google.android.material.R.attr.materialButtonOutlinedStyle else com.google.android.material.R.attr.materialButtonStyle
     return MaterialButton(ctx, null, style).apply {
         this.text = text
         isAllCaps = false
+        if (outlined) setTextColor(actionColor(ctx))
         setOnClickListener { onClick(it) }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .also { it.setMargins(0, 0, ctx.dp(8), 0) }
@@ -155,7 +164,7 @@ internal fun textButton(ctx: Context, text: String, danger: Boolean = false, onC
     MaterialButton(ctx, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         this.text = text
         isAllCaps = false
-        if (danger) setTextColor(MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorError, 0xFFB00020.toInt()))
+        setTextColor(if (danger) MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorError, 0xFFB00020.toInt()) else actionColor(ctx))
         setOnClickListener { onClick(it) }
     }
 

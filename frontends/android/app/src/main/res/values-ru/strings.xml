@@ -151,7 +151,7 @@
     <string name="field_text">текст</string>
     <string name="field_speaker">говорящий</string>
     <string name="field_audio_text">текст аудио</string>
-    <string name="field_shot">кадр</string>
+    <string name="field_shot">план</string>
     <string name="field_prompt">промпт</string>
     <string name="field_negative">негатив</string>
     <string name="field_action">действие</string>
@@ -162,7 +162,6 @@
     <string name="field_voice">голос</string>
     <string name="field_full_text">полный текст</string>
     <!-- Добавление/удаление сущностей (вкладки редактора — персонажи/локации/голоса) -->
-    <string name="entity_add">Добавить</string>
     <string name="entity_delete">Удалить</string>
     <string name="entity_id">ID</string>
     <string name="entity_id_hint">Пусто или свободная форма — ID сформируется из имени (транслитерация на сервере)</string>
@@ -191,11 +190,11 @@
     <string name="structure_add_scene">Добавить сцену</string>
     <string name="structure_add_unit">Добавить модуль</string>
     <string name="structure_delete_chapter">Удалить главу?</string>
-    <string name="structure_delete_chapter_confirm">Вы действительно хотите удалить эту главу? Все её сцены и модули будут удалены.</string>
+    <string name="structure_delete_chapter_confirm">Вы уверены, что хотите удалить главу? Все её сцены и модули будут удалены вместе с ней.</string>
     <string name="structure_delete_scene">Удалить сцену?</string>
-    <string name="structure_delete_scene_confirm">Вы действительно хотите удалить эту сцену? Все её модули будут удалены.</string>
+    <string name="structure_delete_scene_confirm">Вы уверены, что хотите удалить сцену? Все её модули будут удалены вместе с ней.</string>
     <string name="structure_delete_unit">Удалить модуль?</string>
-    <string name="structure_delete_unit_confirm">Вы действительно хотите удалить этот модуль?</string>
+    <string name="structure_delete_unit_confirm">Вы уверены, что хотите удалить модуль?</string>
     <string name="structure_id_hint">ID назначает сервер — этот предпросмотр используется, если он уникален</string>
     <string name="structure_parent_required">Выберите родительскую главу/сцену</string>
     <string name="structure_parent_chapter">Глава</string>
@@ -907,7 +906,6 @@
     <string name="hero_kind_narrator">Диктор</string>
     <string name="hero_kind_character">Герой</string>
     <string name="hero_kind_voice_only">Только голос</string>
-    <string name="hero_back">К героям</string>
     <string name="hero_cancel">Отмена</string>
     <string name="hero_delete">Удалить героя</string>
     <string name="hero_delete_title">Удалить героя?</string>
@@ -1211,7 +1209,7 @@
     <string name="draft_keep_mine">Оставить моё</string>
     <string name="draft_gone">этого элемента больше нет в книге — правки сохранить нельзя</string>
     <string name="draft_drop">Убрать правки</string>
-    <string name="draft_fix_first">Ничего не отправлено. Исправьте поля:</string>
+    <string name="draft_fix_first">Не отправлено, исправьте поля:</string>
     <string name="draft_partial">Сохранено %1$s из %2$s</string>
     <string name="draft_network">Нет связи с сервером. Сохранено %1$s из %2$s, остальные правки остались в черновике.</string>
     <string name="draft_chapter_title_required">название главы не может быть пустым</string>
@@ -1223,4 +1221,39 @@
     <string name="draft_leave_title">Несохранённые правки</string>
     <string name="draft_leave_text">В открытой книге не сохранено полей: %1$s. Сохранить перед тем, как продолжить?</string>
     <string name="draft_discard">Не сохранять</string>
+
+    <!-- Editor layout V2 (EDITOR_LAYOUT_V2.md §2–§6) — the keys and texts of web i18n.ts -->
+    <string name="back">Назад</string>
+    <string name="quick_no_units">В сцене нет модулей</string>
+    <string name="quick_more">Ещё</string>
+    <string name="quick_done">Готово</string>
+    <string name="quick_empty">Не задано</string>
+    <string name="quick_unsaved_field">Не сохранено</string>
+    <string name="quick_heroes">Герои кадра</string>
+    <string name="quick_location">Локация</string>
+    <string name="quick_missing_hero">Героя «%1$s» нет в книге</string>
+    <string name="quick_missing_location">Локации «%1$s» нет в книге</string>
+    <string name="quick_audio_off">Без озвучки: включите под «Ещё»</string>
+    <string name="shot_unset">Не задан</string>
+    <string name="shot_wide">Общий</string>
+    <string name="shot_medium">Средний</string>
+    <string name="shot_close">Крупный</string>
+    <string name="shot_detail">Деталь</string>
+    <string name="shot_environment">Обстановка</string>
+    <string name="shot_reaction">Реакция</string>
+    <string name="full_text_manual">Текст озвучки правился вручную и отличается от текста модулей.</string>
+    <string name="full_text_rebuild">Пересобрать из модулей</string>
+    <string name="full_text_rebuild_confirm">Собрать текст озвучки сцены заново из текстов модулей? Ручная правка текста озвучки будет заменена.</string>
+    <string name="full_text_save_first">Правка текста ещё не сохранена.</string>
+    <string name="full_text_no_unit_text">У всех модулей сцены пустой текст — текст озвучки оставлен как есть.</string>
+    <string name="track_voice">Голос</string>
+    <string name="track_voice_missing">Озвучка ещё не сгенерирована</string>
+    <string name="rail_label">Кнопки редактора</string>
+    <string name="rail_group_frame">Кадр</string>
+    <string name="rail_group_book">Книга</string>
+    <string name="rail_unsaved">есть несохранённые правки</string>
+    <string name="card_menu">Действия с модулем и сценой</string>
+    <string name="structure_remove_chapter">Удалить главу</string>
+    <string name="structure_remove_scene">Удалить сцену</string>
+    <string name="structure_remove_unit">Удалить модуль</string>
 </resources>

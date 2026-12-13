@@ -167,6 +167,16 @@ class Repository(
         return res
     }
 
+    /** Replaces a manual voice text; a refusal (409 no_unit_text) is [HeroApiError]. */
+    suspend fun rebuildFullText(bookId: String, chapterId: String, sceneId: String) {
+        try {
+            api.rebuildFullText(bookId, chapterId, sceneId)
+        } catch (e: retrofit2.HttpException) {
+            throw HeroRepository.toError(e.code(), runCatching { e.response()?.errorBody()?.string() }.getOrNull())
+        }
+        notifyBookChanged(bookId)
+    }
+
     suspend fun updateBook(bookId: String, bookData: BookData) {
         Log.d("Repo", "updateBook: $bookId")
         api.updateBook(bookId, bookData)
