@@ -1,6 +1,7 @@
 package com.example.animastor.ui.heroes
 
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -10,13 +11,14 @@ import com.example.animastor.R
 import com.example.animastor.repository.Hero
 import com.example.animastor.repository.HeroIssue
 import com.example.animastor.repository.HeroModel
+import com.example.animastor.ui.editor.rippled
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 
 // ======================================================
 // «Герои» tab — the grid of hero tiles (HERO_CARD.md §2)
 // ======================================================
-// Web twin: features/heroes/HeroesPanel.tsx. The tab replaces «Персонажи» /
+// As many tiles in a row as fit (HeroGrid). Web twin: features/heroes/HeroesPanel.tsx. The tab replaces «Персонажи» /
 // «Голоса» / «Поведение»: one hero = one tile = one card. Building the grid
 // calls NO API (HeroesPanel.test.tsx «opening the grid calls no API at all»):
 // it only reads the GET /book data it is given and the portrait files. Broken hero files (blocking
@@ -43,21 +45,7 @@ object HeroesPanel {
         heroes.forEach { h -> tiles += heroTile(ctx, h, portrait) { onOpen(h) } }
         broken.forEach { issue -> tiles += brokenTile(ctx, issue, onDeleteBroken) }
         tiles += addTile(ctx, onAdd)
-        tiles.chunked(2).forEach { pair ->
-            val r = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            pair.forEachIndexed { i, tile ->
-                tile.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).also {
-                    it.setMargins(if (i == 0) 0 else ctx.dp(4), 0, if (i == 0) ctx.dp(4) else 0, ctx.dp(8))
-                }
-                r.addView(tile)
-            }
-            // The filler fills the row too: a fixed height would become the height of a lone tile.
-            if (pair.size == 1) r.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).also { it.marginStart = ctx.dp(4) } })
-            root.addView(r)
-        }
+        root.addView(HeroGrid(ctx).apply { tiles.forEach(::addView) })
         parent.addView(root)
     }
 
@@ -89,7 +77,7 @@ object HeroesPanel {
     private fun heroTile(ctx: Context, hero: Hero, portrait: LoadPortrait, onOpen: () -> Unit): View {
         val (card, body) = tileCard(ctx)
         val kind = HeroModel.heroKind(hero)
-        body.addView(HeroPortraitView(ctx, hero, 56, portrait).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = ctx.dp(6) })
+        body.addView(HeroFrameView(ctx, hero, portrait).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = ctx.dp(6) })
         val name = (hero.name ?: "").trim().ifEmpty { if (HeroModel.isNarrator(hero)) ctx.heroStr("hero_kind_narrator") else hero.id }
         body.addView(label(ctx, name, 15f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 2 })
         val role = (hero.role ?: "").trim().takeIf { it.isNotEmpty() && kind != HeroModel.HeroKind.NARRATOR }
@@ -127,10 +115,20 @@ object HeroesPanel {
     }
 
     private fun addTile(ctx: Context, onAdd: () -> Unit): View {
-        val (card, body) = tileCard(ctx)
+        val body = column(ctx).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = ctx.dp(144)
+            setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(12).toFloat()
+                setStroke(ctx.dp(1), MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOutline, 0xFF808080.toInt()), ctx.dp(5).toFloat(), ctx.dp(4).toFloat())
+            }
+            rippled()
+        }
         body.addView(label(ctx, "+", 28f).apply { gravity = Gravity.CENTER })
         body.addView(label(ctx, ctx.heroStr("heroes_add"), 14f).apply { gravity = Gravity.CENTER })
-        card.setOnClickListener { onAdd() }
-        return card
+        body.contentDescription = ctx.heroStr("heroes_add")
+        body.setOnClickListener { onAdd() }
+        return body
     }
 }

@@ -45,6 +45,28 @@ object EditorLayout {
         return (if (item.unit == null) frame - EditorPlace.UNIT else frame) + book
     }
 
+    // ── A tablet in landscape (§7.3) ──
+
+    private const val TABLET_FROM = 600
+    /** Narrower (a nearly square window), the inspector would leave nothing for the column. */
+    private const val WIDE_FROM = 800
+    private const val INSPECTOR_FROM = 420
+    private const val INSPECTOR_PART = 0.38f
+
+    /** The buttons at the side and the inspector instead of the sheets; sizes of the window in dp. */
+    fun isWide(width: Int, height: Int, smallest: Int): Boolean = smallest >= TABLET_FROM && width > height && width >= WIDE_FROM
+
+    /** The width of the inspector in dp. */
+    fun inspectorWidth(width: Int): Int = maxOf(INSPECTOR_FROM, (width * INSPECTOR_PART).toInt())
+
+    /** What the inspector shows: the [chosen] button, «Модуль» by default, the first button when the
+     *  element has no such one; MORE — «Ещё» of a page. The choice itself does not change. */
+    fun inspected(item: TapeItem?, chosen: EditorPlace?): EditorPlace? = when (item) {
+        null -> null
+        is TapeItem.Page -> EditorPlace.MORE
+        else -> buttonsOf(item).let { has -> (chosen ?: EditorPlace.UNIT).takeIf { it in has } ?: has.first() }
+    }
+
     /** The string key of the message that stands for the fields of «Модуль»; null — the fields are there. */
     fun unitSheetNote(unitId: String?): String? = if (unitId.isNullOrEmpty()) "edit_unit_no_id" else null
 
@@ -102,10 +124,11 @@ object EditorLayout {
         return frameHeroIds(unit, scene).filter { it !in voices }
     }
 
-    /** What a quick row shows beside its name; an opened one — only the field under it. */
+    /** What a quick row shows beside its name; an opened one — only the field under it, and «Готово»
+     *  unless the rows of this window never close ([expanded], §7.3). */
     enum class RowPart { PREVIEW, MARK, COUNTER, DONE }
 
-    fun rowParts(open: Boolean, marked: Boolean, limited: Boolean): Set<RowPart> = if (open) setOf(RowPart.DONE) else
+    fun rowParts(open: Boolean, marked: Boolean, limited: Boolean, expanded: Boolean = false): Set<RowPart> = if (expanded) emptySet() else if (open) setOf(RowPart.DONE) else
         setOfNotNull(RowPart.PREVIEW, RowPart.MARK.takeIf { marked }, RowPart.COUNTER.takeIf { limited })
 
     /** String keys of the message of the voice-text notice in the quick block: one line, whatever it says. */

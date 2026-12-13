@@ -27,6 +27,38 @@ class EditorLayoutTest {
         assertEquals(book, EditorLayout.buttonsOf(null))
     }
 
+    @Test fun `wide - only a tablet in landscape, and only when the column has room`() {
+        assertTrue(EditorLayout.isWide(1280, 800, 800))
+        assertTrue(EditorLayout.isWide(960, 600, 600))
+        assertFalse("portrait", EditorLayout.isWide(800, 1280, 800))
+        assertFalse("a phone in landscape", EditorLayout.isWide(915, 411, 411))
+        assertFalse("a nearly square window", EditorLayout.isWide(660, 620, 620))
+        assertEquals(420, EditorLayout.inspectorWidth(960))
+        assertEquals(486, EditorLayout.inspectorWidth(1280))
+    }
+
+    @Test fun `inspector - the unit by default, the choice while there is such a button, more of a page`() {
+        val unit = TapeItem.Unit("c", "s", SceneUnit(id = "u"), 0)
+        val empty = TapeItem.Unit("c", "s", null, 0)
+        val page = TapeItem.Page("_pages", "p", "c", "Титул")
+        assertEquals(EditorPlace.UNIT, EditorLayout.inspected(unit, null))
+        assertEquals(EditorPlace.AUDIO, EditorLayout.inspected(unit, EditorPlace.AUDIO))
+        assertEquals(EditorPlace.MORE, EditorLayout.inspected(page, EditorPlace.AUDIO))
+        assertEquals(EditorPlace.SCENE, EditorLayout.inspected(empty, EditorPlace.UNIT))
+        assertEquals(EditorPlace.CHAPTER, EditorLayout.inspected(empty, EditorPlace.CHAPTER))
+        assertNull(EditorLayout.inspected(null, EditorPlace.UNIT))
+    }
+
+    @Test fun `expanded row - the name and the field, nothing to close`() {
+        assertEquals(emptySet<EditorLayout.RowPart>(), EditorLayout.rowParts(open = true, marked = true, limited = true, expanded = true))
+    }
+
+    @Test fun `grid of the heroes - as many as fit`() {
+        fun columns(window: Int) = com.example.animastor.ui.heroes.HeroGrid.columnsOf(window - 24f)
+        assertEquals(listOf(2, 2, 2, 3, 5, 6, 8), listOf(320, 360, 411, 480, 800, 960, 1280).map(::columns))
+        assertEquals(1, com.example.animastor.ui.heroes.HeroGrid.columnsOf(0f))
+    }
+
     @Test fun `quick block and sheet share the draft keys, every field has one place`() {
         val unit = EditorLayout.QUICK_UNIT_FIELDS + EditorLayout.UNIT_SHEET_FIELDS
         assertEquals(SceneSave.UNIT_FIELD_KEYS.toSet(), unit.toSet())

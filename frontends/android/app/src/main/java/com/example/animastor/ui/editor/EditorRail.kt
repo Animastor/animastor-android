@@ -3,6 +3,7 @@ package com.example.animastor.ui.editor
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -22,22 +23,25 @@ import com.google.android.material.color.MaterialColors
 /**
  * The buttons of the editor (EDITOR_LAYOUT_V2.md §3): «кадр» opens a sheet,
  * «книга» — a full screen. All of them fit without scrolling; narrower than
- * 420dp — icons only. Web twins: EditorRail.tsx, ui/ActionRail.tsx.
+ * 420dp — icons only. [vertical] — at the side of a tablet in landscape, the
+ * button of the inspector is marked (§7.3). Web twins: EditorRail.tsx, ui/ActionRail.tsx.
  */
 @SuppressLint("ViewConstructor")
-internal class EditorRail(ctx: Context, private val editor: EditorViewModel, private val onOpen: (EditorPlace) -> Unit) : LinearLayout(ctx) {
+internal class EditorRail(ctx: Context, private val editor: EditorViewModel, private val vertical: Boolean = false, private val onOpen: (EditorPlace) -> Unit) : LinearLayout(ctx) {
     private var item: TapeItem? = null
     private var drawn: List<EditorPlace>? = null
     private val dots = mutableMapOf<EditorPlace, Pair<View, View>>()
 
     init {
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = if (vertical) VERTICAL else HORIZONTAL
+        gravity = if (vertical) Gravity.TOP else Gravity.CENTER_VERTICAL
         contentDescription = ctx.heroStr("rail_label")
         setBackgroundColor(MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSurfaceVariant, 0))
         whileAttached { editor.store.state.collect { syncDots() } }
     }
 
-    fun show(item: TapeItem?) {
+    /** [active] — the button whose fields are in the inspector. */
+    fun show(item: TapeItem?, active: EditorPlace? = null) {
         this.item = item
         val buttons = EditorLayout.buttonsOf(item)
         if (buttons != drawn) {
@@ -49,12 +53,20 @@ internal class EditorRail(ctx: Context, private val editor: EditorViewModel, pri
                 addView(buttonOf(b))
             }
         }
+        for ((place, views) in dots) views.second.apply {
+            isSelected = place == active
+            background = if (isSelected) GradientDrawable().apply {
+                cornerRadius = context.dp(10).toFloat()
+                setColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorSecondaryContainer, 0))
+            } else null
+        }
         syncDots()
     }
 
     private fun divider() = View(context).apply {
         setBackgroundColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOutline, 0))
-        layoutParams = LayoutParams(context.dp(1), context.dp(28))
+        layoutParams = if (vertical) LayoutParams(context.dp(40), context.dp(1)).also { it.gravity = Gravity.CENTER_HORIZONTAL; it.setMargins(0, context.dp(6), 0, context.dp(6)) }
+        else LayoutParams(context.dp(1), context.dp(28))
     }
 
     private fun buttonOf(place: EditorPlace): View {
@@ -68,11 +80,12 @@ internal class EditorRail(ctx: Context, private val editor: EditorViewModel, pri
         }
         return column(context).apply {
             gravity = Gravity.CENTER
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = if (vertical) LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).also { it.setMargins(context.dp(4), context.dp(2), context.dp(4), context.dp(2)) }
+            else LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
             minimumHeight = context.dp(48)
             setPadding(0, context.dp(4), 0, context.dp(4))
             addView(picture)
-            if (resources.configuration.screenWidthDp >= NAMES_FROM_DP) {
+            if (vertical || resources.configuration.screenWidthDp >= NAMES_FROM_DP) {
                 addView(label(context, labelOf(context, place), 11f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0) }.wrapped())
             }
             TooltipCompat.setTooltipText(this, labelOf(context, place))

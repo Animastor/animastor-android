@@ -43,6 +43,10 @@ class EditorViewModel(
     /** The full-screen views over the editor, the top one last (§8). */
     var screens: List<BookScreen> = emptyList()
 
+    /** The chosen «кадр» button: the open sheet, or the inspector of a tablet in landscape (§7.3); a
+     *  rotation turns one into the other. null — no sheet, the inspector shows «Модуль». */
+    var frame: EditorPlace? = null
+
     /** The open row of the quick block (a draft field) and «Ещё» of a page (§4). */
     val quickField = MutableStateFlow<String?>(null)
     val quickMore = MutableStateFlow(false)
@@ -80,6 +84,7 @@ class EditorViewModel(
         if (!store.activate(bookId)) return
         saver.dropReport()
         screens = emptyList()
+        frame = null
         quickField.value = null
         quickMore.value = false
         pendingPlace = null

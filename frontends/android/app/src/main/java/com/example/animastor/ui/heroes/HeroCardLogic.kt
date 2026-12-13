@@ -53,6 +53,11 @@ object HeroCardLogic {
         return Triple((width - side) / 2, ((height - side) * 0.45f).toInt(), side)
     }
 
+    /** x, y, width, height of the middle 3:4 of a picture — the portrait in the frame of a tile (HERO_CARD.md §2). */
+    fun portraitCrop(width: Int, height: Int): List<Int> =
+        if (width * 4 > height * 3) (height * 3 / 4).coerceAtLeast(1).let { listOf((width - it) / 2, 0, it, height) }
+        else (width * 4 / 3).coerceIn(1, height).let { listOf(0, (height - it) / 2, width, it) }
+
     /**
      * Not deployed (404/405/501) or no references possible for this book (409
      * book_without_build / book_not_v2, 503 orch_v2_disabled) — the block says

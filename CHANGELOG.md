@@ -3,6 +3,17 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.5 (42) — 2026-12-13 — планшет в альбомной, сетка «Герои» (ветка `feat/tablet-landscape`)
+
+- Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §7.2, §7.3, `05-frontend/HERO_CARD.md` §2, задача 12.
+- Планшет в альбомной (`EditorLayout.isWide`: `smallestWidth` ≥ 600dp, ширина окна ≥ 800dp): лента слева, посередине
+  карусель, чипы, дорожка и развёрнутый быстрый блок, справа инспектор (`InspectorPanel`, 38 % ширины, не уже 420dp) —
+  вместо шторки. По умолчанию «Модуль», выбор держится между модулями; на странице — её «Ещё».
+- Поворот: открытая шторка становится инспектором и обратно (`EditorViewModel.frame`), черновик цел.
+- «Герои»: плиток в ряд — сколько помещается по 140dp (`HeroGrid`), портрет 3:4 в рамке, у «Только голос» рамка
+  пунктирная, у диктора значок динамика (`HeroFrameView`).
+- Тесты (JVM): `EditorLayoutTest`, `HeroCardControllerTest`. На устройстве не проверено.
+
 ## 0.8.4 (41) — 2026-12-13 — `if_rev` у сцены, страницы и локации (ветка `feat/entity-rev`)
 
 - Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.3, задача 13в (web и Android).
