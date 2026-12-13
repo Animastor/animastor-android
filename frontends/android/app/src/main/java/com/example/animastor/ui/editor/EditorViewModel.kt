@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.animastor.network.BookEvents
 import com.example.animastor.network.ConnectivityObserver
 import com.example.animastor.network.RetrofitClient
 import com.example.animastor.repository.HeroRepository
@@ -34,11 +35,16 @@ class EditorViewModel(
     testScope: CoroutineScope? = null,
     /** The network is back: a save it has broken is repeated. */
     network: NetworkRecoverySignal? = null,
+    /** Tests only. */
+    events: BookEvents? = null,
 ) : ViewModel() {
     private val scope = testScope ?: viewModelScope
 
     val store = DraftStore(storage)
     val saver = DraftSaver(store, api, scope) { ResourceInvalidations.emitLocal(ResourceInvalidations.Keys.book(it)) }
+
+    /** Edits made on another device: outlives the views, so a hidden editor knows what it missed (§6.3). */
+    val events = events ?: BookEvents(RetrofitClient.streamHttpClient, RetrofitClient.baseUrl)
 
     /** The full-screen views over the editor, the top one last (§8). */
     var screens: List<BookScreen> = emptyList()
@@ -57,7 +63,7 @@ class EditorViewModel(
     /** A draft field to focus once its place is on screen. */
     var pendingPlace: PendingPlace? = null
 
-    /** A change made elsewhere (the assistant): re-read the book before the next save. */
+    /** A change made elsewhere (the assistant, another device): re-read the book before the next save. */
     private val invalidations = scope.launch {
         ResourceInvalidations.events.collect { e ->
             if (e.kind == ResourceInvalidations.Kind.EXTERNAL && e.resource == ResourceInvalidations.Keys.book(store.bookId)) store.markBookStale()

@@ -23,6 +23,9 @@ class LoginRequiredInterceptor(private val onLoginRequired: () -> Unit) : Interc
     companion object {
         /** Pure — exported for tests. */
         fun isLoginRequired(path: String, code: Int): Boolean =
-            code == 401 && !path.startsWith("/api/v1/auth/")
+            code == 401 && !path.startsWith("/api/v1/auth/") && !BACKGROUND.matches(path)
+
+        /** Nobody asked for these: the editor follows the book by itself ([BookEvents]). */
+        private val BACKGROUND = Regex("/api/v1/book/[^/]+/(?:events|version)")
     }
 }

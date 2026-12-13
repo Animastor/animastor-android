@@ -22,6 +22,8 @@ class PollRequestsTest {
         "/book/ba_1/status",
         "/book/ba_1/agent-status",
         "/book/ba_1/layer-config",
+        "/book/ba_1/events",
+        "/book/ba_1/version",
         "/book/ba%201/assets-state?x=1",
         "/scene/ba_1/ch-1/sc-1/status",
         "/scene/ba_1/ch-1/sc-1/status?build_id=b1",

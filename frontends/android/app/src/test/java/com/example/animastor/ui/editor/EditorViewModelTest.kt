@@ -3,6 +3,8 @@ package com.example.animastor.ui.editor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.example.animastor.network.BookEvents
+import com.example.animastor.network.ClientId
 import com.example.animastor.repository.BackendApi
 import com.example.animastor.repository.HeroApi
 import com.example.animastor.repository.HeroApiError
@@ -13,7 +15,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -110,6 +116,40 @@ class EditorViewModelTest {
         assertFalse(vm.store.needsBook)
         ResourceInvalidations.emitExternal(ResourceInvalidations.Keys.book("b1"))
         assertTrue(vm.store.needsBook)
+    }
+
+    @Test fun `another device changed the book - re-read, an untouched field follows, a field with an edit asks, our own edit - nothing`() {
+        val server = MockWebServer()
+        fun events(vararg clients: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"type\":\"ready\",\"version\":1}\n\n" +
+                clients.mapIndexed { i, c -> "data: {\"type\":\"book_changed\",\"version\":${i + 2},\"targets\":[],\"client_id\":\"$c\"}\n\n" }.joinToString(""),
+        )
+        server.enqueue(events(ClientId.value)); server.enqueue(events("web-other"))
+        val vm = EditorViewModel(FileDraftStorage(tmp.root, now), api, CoroutineScope(Dispatchers.Unconfined),
+            events = BookEvents(OkHttpClient(), server.url("/").toString(), BookEvents.Times(reconnect = 300, settle = 20)))
+        vm.openBook("b1"); vm.store.reconcile(api.book)
+        vm.store.setField("location:park", "name", "Сад", "Парк")
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Default)
+            val told = CompletableDeferred<Unit>()
+            scope.launch {
+                vm.events.follow("b1") {
+                    ResourceInvalidations.emitExternal(ResourceInvalidations.Keys.book("b1")); told.complete(Unit)
+                }
+            }
+            server.takeRequest()
+            delay(150)
+            assertFalse("our own event", vm.store.needsBook)
+            withTimeout(3_000) { told.await() }
+            scope.cancel()
+        }
+        assertTrue(vm.store.needsBook)
+        // what EditFragment does on the invalidation: GET /book → reconcile
+        api.book = draftBook(parkName = "Лес")
+        vm.store.reconcile(api.book)
+        assertFalse(vm.store.needsBook)
+        assertEquals(DraftEntry("Сад", "Парк", "Лес"), vm.store.entryOf("location:park", "name"))
+        server.shutdown()
     }
 
     // ── Files ────────────────────────────────────────────────────────────
