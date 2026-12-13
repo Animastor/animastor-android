@@ -375,8 +375,13 @@ class GenerateViewModel(
     private val _uiState = MutableStateFlow(GenUiState())
     val uiState: StateFlow<GenUiState> = _uiState.asStateFlow()
 
-    var bookId: String = ""
-        private set
+    private val _openBookId = MutableStateFlow("")
+
+    /** The open book as a flow ("" — none): the editor draft follows it (EditorViewModel). */
+    val openBookId: StateFlow<String> = _openBookId.asStateFlow()
+    var bookId: String
+        get() = _openBookId.value
+        private set(value) { _openBookId.value = value }
     var buildId: String = ""
         private set
 

@@ -10,7 +10,7 @@ import com.example.animastor.repository.BookPage
 //    hold_seconds.
 //  Only changed fields are sent (a manual title page edit is preserved
 //  unless the user asks for a rebuild). Web twin:
-//  frontends/app/src/features/pages/PageEditor.tsx.
+//  frontends/app/src/features/pages/pageFields.ts.
 // ═══════════════════════════════════════════════════════════════
 
 /** The page editor form as typed by the user. */
@@ -26,6 +26,10 @@ data class PageForm(
     val noAudio: Boolean = false
 )
 
+/** «8», not «8.0»: the same text the person types and the web shows. */
+private fun holdText(v: Double?): String =
+    if (v == null) "" else if (v == Math.floor(v) && Math.abs(v) < 1e9) v.toLong().toString() else v.toString()
+
 /** The form of a page as it came from GET /book. */
 fun pageFormOf(page: BookPage): PageForm = PageForm(
     text = page.text.orEmpty(),
@@ -33,7 +37,7 @@ fun pageFormOf(page: BookPage): PageForm = PageForm(
     voice = page.audio?.voice.orEmpty(),
     style = page.style.orEmpty(),
     prompt = page.image?.prompt.orEmpty(),
-    holdSeconds = page.hold_seconds?.toString().orEmpty(),
+    holdSeconds = holdText(page.hold_seconds),
     noAudio = page.audio == null
 )
 
@@ -65,7 +69,8 @@ fun buildPageFields(form: PageForm, original: BookPage): PageFieldsResult {
         if (original.audio != null) fields["audio"] = null
     } else {
         val audioText = form.audioText
-        if (audioText != (original.audio?.text ?: "")) fields["audio.text"] = audioText
+        // «Без озвучки» switched off: the narration text brings the audio back.
+        if (original.audio == null || audioText != (original.audio.text ?: "")) fields["audio.text"] = audioText
         if (form.voice != (original.audio?.voice ?: "")) fields["audio.voice"] = form.voice
     }
 

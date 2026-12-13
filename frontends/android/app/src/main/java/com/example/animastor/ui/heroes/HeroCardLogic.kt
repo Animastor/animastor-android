@@ -3,7 +3,6 @@ package com.example.animastor.ui.heroes
 import com.example.animastor.repository.ClientAction
 import com.example.animastor.repository.Hero
 import com.example.animastor.repository.HeroApiError
-import com.example.animastor.repository.HeroDraft
 import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.HeroMutationResult
 import com.example.animastor.repository.HeroRepository
@@ -275,7 +274,6 @@ class HeroCardController(
 ) {
     var hero: Hero = hero
         private set
-    var draft: HeroDraft = HeroModel.draftFromHero(hero)
     var busy = false
         private set
     var error: UiText? = null
@@ -306,17 +304,8 @@ class HeroCardController(
     var unavailable = false
         private set
 
-    val fields: Map<String, Any?> get() = HeroModel.diffDraft(hero, draft)
-    val dirty: Boolean get() = fields.isNotEmpty()
-    val draftErrors: List<String> get() = HeroModel.validateDraft(hero, draft)
-
-    /** Fresh server data: the draft follows it unless the user has pending edits of the same hero. */
-    fun updateHero(fresh: Hero) {
-        val sameHero = fresh.id == hero.id
-        val keepDraft = sameHero && dirty
-        hero = fresh
-        if (!keepDraft) draft = HeroModel.draftFromHero(fresh)
-    }
+    /** Fresh server data; what the person typed is in the editor draft (DraftStore), not here. */
+    fun updateHero(fresh: Hero) { hero = fresh }
 
     /** Opening the card READS the list — never a command (HERO_CARD.md §6). */
     suspend fun loadCandidates() {
@@ -353,17 +342,8 @@ class HeroCardController(
         }
     }
 
-    /** ONE PATCH with only the changed fields + if_rev. */
-    suspend fun save(): Boolean {
-        if (!dirty || draftErrors.isNotEmpty()) return false
-        val sent = fields
-        return act { repo.patchHero(bookId, hero.id, sent, hero.rev) }.also { ok ->
-            // The draft equals what was sent — let the fresh hero replace it.
-            if (ok) draft = HeroModel.draftFromHero(hero)
-        }
-    }
-
-    suspend fun deleteHero(): Boolean = act { repo.deleteHero(bookId, hero.id) }
+    /** [onDeleted] runs before the book is re-read (the edits of the hero go with it). */
+    suspend fun deleteHero(onDeleted: () -> Unit = {}): Boolean = act { repo.deleteHero(bookId, hero.id).also { onDeleted() } }
 
     // ── Voice reference — commands come with a click proof only ──────────
 

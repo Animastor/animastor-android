@@ -574,33 +574,50 @@
         app:layout_constraintTop_toTopOf="@id/contentScroll"
         app:layout_constraintEnd_toEndOf="@id/contentScroll" />
 
-    <!-- Bottom row: SAVE -->
+    <!-- Bottom row: the result of the last save, the state of the draft, SAVE
+         (EDITOR_LAYOUT_V2.md §6.4; the views are added by EditFragment). -->
     <LinearLayout
         android:id="@+id/bottomRow"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="8dp"
-        android:orientation="horizontal"
-        android:gravity="center"
+        android:orientation="vertical"
         app:layout_constraintBottom_toTopOf="@id/updateNotice"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- Save button -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/saveButton"
+        <FrameLayout
+            android:id="@+id/saveResult"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:text="@string/edit_save"
-            android:textSize="15sp"
-            android:fontFamily="sans-serif-medium"
-            app:cornerRadius="18dp"
-            app:icon="@drawable/ic_save"
-            app:iconGravity="textStart"
-            app:iconTint="?attr/colorOnPrimary"
-            style="@style/Widget.Material3.Button" />
+            android:layout_height="wrap_content" />
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/draftStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/saveButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="@string/edit_save"
+                android:textSize="15sp"
+                android:fontFamily="sans-serif-medium"
+                app:cornerRadius="18dp"
+                app:icon="@drawable/ic_save"
+                app:iconGravity="textStart"
+                app:iconTint="?attr/colorOnPrimary"
+                style="@style/Widget.Material3.Button" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- (The «book changed» dirty indicator is removed — owner decision 28.11,

@@ -25,6 +25,8 @@ import com.example.animastor.repository.AuthStore
 import com.example.animastor.repository.LibraryTab
 import com.example.animastor.ui.GenerationStatus
 import com.example.animastor.ui.VBookStage
+import com.example.animastor.ui.editor.EditorViewModel
+import com.example.animastor.ui.editor.LeaveBookDialog
 
 import java.io.File
 import java.util.Calendar
@@ -43,6 +45,10 @@ class MainActivity : AppCompatActivity() {
 
     private val playbackViewModel: PlaybackViewModel by lazy {
         ViewModelProvider(this, PlaybackViewModel.factory).get(PlaybackViewModel::class.java)
+    }
+
+    private val editor: EditorViewModel by lazy {
+        ViewModelProvider(this, EditorViewModel.factory(this)).get(EditorViewModel::class.java)
     }
 
     fun switchToPlayTab() {
@@ -176,8 +182,17 @@ class MainActivity : AppCompatActivity() {
                 .commit()
         }
 
-        // Handle incoming intent from .vbook file association
-        handleVBookIntent(intent)
+        // The editor draft belongs to the open book (EDITOR_LAYOUT_V2.md §6); the
+        // question before another book opens outlives a rotation with it.
+        editor.openBook(viewModel.bookId)
+        lifecycleScope.launch { viewModel.openBookId.collect { editor.openBook(it) } }
+        lifecycleScope.launch {
+            editor.leaveQuestion.collectLatest { if (it != null) LeaveBookDialog.ask(this@MainActivity, editor) }
+        }
+
+        // Handle incoming intent from .vbook file association — once: a recreated
+        // activity still holds the intent it was started with.
+        if (savedInstanceState == null) handleVBookIntent(intent)
 
         binding.settingsButton.setOnClickListener {
             supportFragmentManager.beginTransaction()
@@ -540,8 +555,10 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                viewModel.importBookFromFile(tempFile)
-                switchToPlayTab()
+                editor.leaveBookThen {
+                    viewModel.importBookFromFile(tempFile)
+                    if (!isDestroyed) switchToPlayTab()
+                }
             } catch (e: Exception) {
                 Log.w("MainActivity", "Failed to open .vbook from intent: ${e.message}")
                 Toast.makeText(this@MainActivity, "${getString(R.string.upload_failed)}: ${e.message}", Toast.LENGTH_LONG).show()
