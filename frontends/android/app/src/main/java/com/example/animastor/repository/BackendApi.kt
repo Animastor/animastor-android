@@ -35,7 +35,8 @@ interface BackendApi {
         @Path("chapterId") chapterId: String,
         @Path("sceneId") sceneId: String,
         @Path("iuId") iuId: String,
-        @Query("build_id") buildId: String
+        @Query("build_id") buildId: String,
+        @Query("v") version: String? = null
     ): ResponseBody
 
     @Streaming
@@ -45,8 +46,12 @@ interface BackendApi {
         @Path("chapterId") chapterId: String,
         @Path("sceneId") sceneId: String,
         @Path("iuId") iuId: String,
-        @Query("build_id") buildId: String
+        @Query("build_id") buildId: String,
+        @Query("v") version: String? = null
     ): ResponseBody
+
+    @GET("/api/v1/book/{bookId}/image-states")
+    suspend fun getImageStates(@Path("bookId") bookId: String): ImageStatesResponse
 
     @POST("/api/v1/ai/chat")
     suspend fun chatWithAi(

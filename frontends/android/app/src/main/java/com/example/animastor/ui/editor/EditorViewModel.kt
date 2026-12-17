@@ -8,6 +8,7 @@ import com.example.animastor.network.BookEvents
 import com.example.animastor.network.ConnectivityObserver
 import com.example.animastor.network.RetrofitClient
 import com.example.animastor.repository.HeroRepository
+import com.example.animastor.repository.ImageStatesResponse
 import com.example.animastor.repository.NetworkRecoverySignal
 import com.example.animastor.repository.ResourceInvalidations
 import kotlinx.coroutines.CompletableDeferred
@@ -37,6 +38,7 @@ class EditorViewModel(
     network: NetworkRecoverySignal? = null,
     /** Tests only. */
     events: BookEvents? = null,
+    imageStates: suspend (bookId: String) -> ImageStatesResponse = { ImageStatesResponse() },
 ) : ViewModel() {
     private val scope = testScope ?: viewModelScope
 
@@ -46,8 +48,19 @@ class EditorViewModel(
     /** Edits made on another device: outlives the views, so a hidden editor knows what it missed (§6.3). */
     val events = events ?: BookEvents(RetrofitClient.streamHttpClient, RetrofitClient.baseUrl)
 
+    /** Outdated pictures of the tape (§7.5). */
+    val images = ImageStates(scope, imageStates)
+
     /** The full-screen views over the editor, the top one last (§8). */
     var screens: List<BookScreen> = emptyList()
+        set(value) {
+            val heroes = field.any(::isHeroes)
+            field = value
+            // «Герои» (the list or a card) was closed: portraits and looks are written there past the draft.
+            if (heroes && value.none(::isHeroes)) images.reread()
+        }
+
+    private fun isHeroes(screen: BookScreen) = screen is BookScreen.Heroes || screen is BookScreen.Hero
 
     /** The chosen «кадр» button: the open sheet, or the inspector of a tablet in landscape (§7.3); a
      *  rotation turns one into the other. null — no sheet, the inspector shows «Модуль». */
@@ -63,10 +76,13 @@ class EditorViewModel(
     /** A draft field to focus once its place is on screen. */
     var pendingPlace: PendingPlace? = null
 
-    /** A change made elsewhere (the assistant, another device): re-read the book before the next save. */
+    /** A change made elsewhere (the assistant, another device): re-read the book before the next save.
+     *  Any change, our own too, may have outdated a picture. */
     private val invalidations = scope.launch {
         ResourceInvalidations.events.collect { e ->
-            if (e.kind == ResourceInvalidations.Kind.EXTERNAL && e.resource == ResourceInvalidations.Keys.book(store.bookId)) store.markBookStale()
+            if (e.resource != ResourceInvalidations.Keys.book(store.bookId)) return@collect
+            if (e.kind == ResourceInvalidations.Kind.EXTERNAL) store.markBookStale()
+            images.reread()
         }
     }
 
@@ -95,6 +111,7 @@ class EditorViewModel(
         quickMore.value = false
         pendingPlace = null
         lookRows.clear()
+        images.follow(bookId)
     }
 
     // ── The question before the open book is replaced or deleted (§6.5) ──
@@ -157,7 +174,7 @@ class EditorViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 EditorViewModel(storageOf(context), BackendDraftApi(RetrofitClient.api, HeroRepository(RetrofitClient.heroApi)),
-                    network = ConnectivityObserver(context)) as T
+                    network = ConnectivityObserver(context), imageStates = RetrofitClient.api::getImageStates) as T
         }
     }
 }

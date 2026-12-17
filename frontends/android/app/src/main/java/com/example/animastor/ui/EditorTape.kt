@@ -49,6 +49,9 @@ sealed interface TapeItem {
     val key: String get() = "$chapterId:$sceneId:$unitIndex"
 }
 
+/** The unit id the picture routes know; null — a scene without units. */
+val TapeItem.Unit.unitId: String? get() = unit?.let { it.id ?: String.format(java.util.Locale.ROOT, "iu%04d", unitIndex) }
+
 fun buildEditorTape(book: BookData?): List<TapeItem> {
     if (book == null) return emptyList()
     val scenes = HashMap<String, Scene>()
