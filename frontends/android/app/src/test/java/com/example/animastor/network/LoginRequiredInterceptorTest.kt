@@ -18,6 +18,7 @@ class LoginRequiredInterceptorTest {
         assertTrue(LoginRequiredInterceptor.isLoginRequired("/api/v1/book/import", 401))
         assertTrue(LoginRequiredInterceptor.isLoginRequired("/api/v1/book/b1/download", 401))
         assertFalse(LoginRequiredInterceptor.isLoginRequired("/api/v1/auth/login", 401))
+        assertFalse(LoginRequiredInterceptor.isLoginRequired("/api/v1/book/b1/image-states", 401)) // asked for by nobody
         assertFalse(LoginRequiredInterceptor.isLoginRequired("/api/v1/book/import", 403))
         assertFalse(LoginRequiredInterceptor.isLoginRequired("/api/v1/book/import", 400))
     }

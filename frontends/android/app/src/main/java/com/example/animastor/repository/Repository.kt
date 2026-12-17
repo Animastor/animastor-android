@@ -2,6 +2,7 @@ package com.example.animastor.repository
 
 import android.util.Log
 import android.util.LruCache
+import com.example.animastor.util.ByteCache
 import com.example.animastor.util.SimpleDiskCache
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -60,48 +61,60 @@ class Repository(
         return path.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     }
 
-    suspend fun getIuImage(bookId: String, chapterId: String, sceneId: String, iuId: String, buildId: String): ByteArray {
-        val cacheKey = "iu_${bookId}_${chapterId}_${sceneId}_${iuId}_${buildId}"
-        cache.get(cacheKey)?.let { return it }
-        val dk = "iu/${buildId}/${bookId}/${chapterId}/${sceneId}/${iuId}"
-        diskCache?.getFile(dk, "iu")?.let { f ->
-            val bytes = f.readBytes()
-            cache.put(cacheKey, bytes)
-            Log.d("Repo", "getIuImage $iuId: disk HIT")
-            return bytes
+    /** The last picture of each unit: its version on the server (null — not known then) and the file. */
+    private val unitPictures = ByteCache<String?>(32 * 1024 * 1024)
+
+    /** The original of a unit's picture; [state] — see [unitPicture]. */
+    suspend fun getIuImage(bookId: String, chapterId: String, sceneId: String, iuId: String, buildId: String, state: ImageState? = null): ByteArray? =
+        unitPicture("iu", "iu/${buildId}/${bookId}/${chapterId}/${sceneId}/${iuId}", state) {
+            api.getIuImage(bookId, chapterId, sceneId, iuId, buildId, it)
         }
-        return runCatching {
-            val body = api.getIuImage(bookId, chapterId, sceneId, iuId, buildId)
-            val bytes = body.bytes()
-            cache.put(cacheKey, bytes)
-            diskCache?.put(dk, "iu", bytes, "png")
-            Log.i("Repo", "getIuImage $iuId: ${bytes.size} bytes")
-            bytes
-        }.getOrElse {
-            Log.e("Repo", "getIuImage $iuId FAILED: ${it.message}")
-            throw IOException("Failed to fetch IU image for $iuId")
+
+    /** The carousel's small copy of it. */
+    suspend fun getIuPreview(bookId: String, chapterId: String, sceneId: String, iuId: String, buildId: String, state: ImageState? = null): ByteArray? =
+        unitPicture("preview", "preview/${buildId}/${bookId}/${chapterId}/${sceneId}/${iuId}", state) {
+            api.getIuPreview(bookId, chapterId, sceneId, iuId, buildId, it)
         }
+
+    /**
+     * A regenerated picture has the same path and build_id, only its version
+     * (GET /image-states) is new: a copy of another version is not shown while the
+     * server has the new file. Nothing is known ([state] null) — any copy will do.
+     * null — there is no picture. One copy of each is kept.
+     */
+    private suspend fun unitPicture(type: String, key: String, state: ImageState?, fetch: suspend (version: String?) -> okhttp3.ResponseBody): ByteArray? {
+        val version = state?.version
+        when {
+            state == null -> anyCopy(type, key)?.let { return it }
+            version != null -> {
+                unitPictures.get(key)?.takeIf { it.first == version }?.let { return it.second }
+                diskCache?.getFile("$key/v/$version", type)?.let { f ->
+                    return f.readBytes().also { unitPictures.put(key, version, it) }
+                }
+            }
+        }
+        val bytes = try {
+            fetch(version).bytes()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A hiccup: the copy we have is better than «not generated».
+            val gone = (e as? HttpException)?.code() == 404 || (state != null && version == null)
+            return if (gone) null else anyCopy(type, key)
+        }
+        // The server knew of no picture when it was asked: the version of this one is not known.
+        if (state != null && version == null) return bytes
+        unitPictures.put(key, version, bytes)
+        diskCache?.run {
+            remove("$key.png", type)
+            removeByPrefix(type, "$key/v/")
+            put(if (version == null) key else "$key/v/$version", type, bytes, "png")
+        }
+        return bytes
     }
 
-    suspend fun getIuPreview(bookId: String, chapterId: String, sceneId: String, iuId: String, buildId: String): ByteArray? {
-        val cacheKey = "pr_${bookId}_${chapterId}_${sceneId}_${iuId}_${buildId}"
-        cache.get(cacheKey)?.let { return it }
-        val dk = "preview/${buildId}/${bookId}/${chapterId}/${sceneId}/${iuId}"
-        diskCache?.getFile(dk, "preview")?.let { f ->
-            val bytes = f.readBytes()
-            cache.put(cacheKey, bytes)
-            Log.d("Repo", "getIuPreview $iuId: disk HIT")
-            return bytes
-        }
-        return runCatching {
-            val body = api.getIuPreview(bookId, chapterId, sceneId, iuId, buildId)
-            val bytes = body.bytes()
-            cache.put(cacheKey, bytes)
-            diskCache?.put(dk, "preview", bytes, "png")
-            Log.i("Repo", "getIuPreview $iuId: ${bytes.size} bytes")
-            bytes
-        }.getOrNull()
-    }
+    private fun anyCopy(type: String, key: String): ByteArray? =
+        unitPictures.get(key)?.second ?: (diskCache?.getFile(key, type) ?: diskCache?.findByPrefix(type, "$key/v/"))?.readBytes()
 
     /** ETag + bytes of the page pictures shown in the editor. */
     private val pageImages = java.util.Collections.synchronizedMap(
@@ -129,6 +142,9 @@ class Repository(
         pageImages[key] = res.headers()["ETag"] to bytes
         return bytes
     }
+
+    /** GET /book/:id/image-states — state and version of every picture of the book. */
+    suspend fun getImageStates(bookId: String): ImageStatesResponse = api.getImageStates(bookId)
 
     suspend fun getBook(bookId: String): BookData {
         Log.d("Repo", "getBook: $bookId")

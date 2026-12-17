@@ -50,6 +50,11 @@ internal fun ImageView.mute() {
     colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.3f) })
 }
 
+internal fun ImageView.unmute() {
+    alpha = 1f
+    colorFilter = null
+}
+
 internal fun heroMonogramView(ctx: Context, hero: Hero, size: Int, textSp: Float): TextView = TextView(ctx).apply {
     val kind = HeroModel.heroKind(hero)
     text = if (kind == HeroModel.HeroKind.NARRATOR) "🔊" else HeroModel.heroMonogram(hero)

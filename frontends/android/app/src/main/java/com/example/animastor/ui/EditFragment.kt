@@ -64,7 +64,9 @@ import com.example.animastor.ui.heroes.dp
 import com.example.animastor.ui.heroes.heroStr
 import com.example.animastor.ui.heroes.hint
 import com.example.animastor.ui.heroes.label
+import com.example.animastor.ui.heroes.mute
 import com.example.animastor.ui.heroes.uiText
+import com.example.animastor.ui.heroes.unmute
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textfield.TextInputEditText
@@ -314,7 +316,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         shown.value = !hidden
-        if (hidden) leavePlace() else if (bookData != null) syncScreens()
+        if (hidden) leavePlace() else {
+            if (bookData != null) syncScreens()
+            editor.images.reread() // a generation may have ended meanwhile
+        }
     }
 
     /** The field being typed into is left; everything unsaved goes. */
@@ -352,6 +357,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             viewModel.playbackPrepared.collect { prep ->
                 if (prep.bookId != viewModel.bookId) return@collect
                 tracks.stale()
+                editor.images.reread()
                 if (bookData != null && !isPlaying) launch { loadTimelineData() }
             }
         }
@@ -368,6 +374,8 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                         }
                     }
                 }
+                // Outdated pictures and new versions of them (§7.5).
+                launch { editor.images.known.collect { if (bookData != null) updateCarousel() } }
                 // Another book opens without the sheet and the screens of the last one.
                 launch {
                     var known = store.bookId
@@ -697,7 +705,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val img = dialog.findViewById<ImageView>(R.id.zoomImage)
         val fallback = dialog.findViewById<View>(R.id.zoomFallback)
         val label = dialog.findViewById<TextView>(R.id.zoomLabel)
-        label.text = tapeLabel(item)
+        label.text = pictureLabel(item)
         dialog.findViewById<View>(R.id.zoomBackdrop)?.setOnClickListener { dialog.dismiss() }
         dialog.findViewById<View>(R.id.zoomClose)?.setOnClickListener { dialog.dismiss() }
         dialog.findViewById<View>(R.id.zoomImage)?.setOnClickListener { /* consume — no dismiss on image tap */ }
@@ -1247,6 +1255,12 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         is TapeItem.Unit -> "${getString(R.string.navigate_unit)} ${item.unitIndex + 1}"
     }
 
+    /** The same with «устарело» when the frame changed after its picture was made (§7.5). */
+    private fun pictureLabel(item: TapeItem): String =
+        tapeLabel(item).let { if (isStale(item)) getString(R.string.image_stale_label, it) else it }
+
+    private fun isStale(item: TapeItem): Boolean = editor.images.of(item)?.stale == true
+
     /** The type badge of a page card — page_kind in words. An unknown kind still
      *  gets a word: the card is a page either way (web parity pageKindLabel). */
     private fun pageKindLabel(kind: String?): String = when (kind) {
@@ -1269,13 +1283,13 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     private suspend fun tapeImage(item: TapeItem, full: Boolean): ByteArray? {
         val bookId = viewModel.bookId.takeIf { it.isNotBlank() } ?: return null
         val repo = viewModel.repository
-        val unit = when (item) {
+        val iuId = when (item) {
             is TapeItem.Page -> return repo.getPageImage(bookId, item.sceneId, viewModel.buildId)
-            is TapeItem.Unit -> item.unit ?: return null
+            is TapeItem.Unit -> item.unitId ?: return null
         }
-        val iuId = unit.id ?: "iu${String.format("%04d", item.unitIndex)}"
-        return if (full) runCatching { repo.getIuImage(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId) }.getOrNull()
-        else repo.getIuPreview(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId)
+        val state = editor.images.of(item)
+        return if (full) repo.getIuImage(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId, state)
+        else repo.getIuPreview(bookId, item.chapterId, item.sceneId, iuId, viewModel.buildId, state)
     }
 
     private fun updateCarousel() {
@@ -1283,7 +1297,6 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         val at = currentTapeIndex()
         val current = tape.getOrNull(at)
         bindCard(b.prevUnitImage, b.prevUnitCard, if (at < 0) null else tape.getOrNull(at - 1))
-        b.currentIuLabel.text = current?.let { tapeLabel(it) }.orEmpty()
         bindCard(b.currentUnitImage, b.currentUnitCard, current)
         bindCard(b.nextUnitImage, b.nextUnitCard, if (at < 0) null else tape.getOrNull(at + 1))
         b.carouselRow.hasPrev = at > 0
@@ -1332,9 +1345,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         }
         if (!same) {
             val known = pictures.get(pictureKey(item))
-            if (known != null) showPicture(imageView, card, known) else {
+            if (known != null) showPicture(imageView, card, item, known) else {
                 imageView.setImageBitmap(null)
-                hidePreviewMissing(card)
+                cardText(card)?.visibility = View.GONE
+                setCaption(card, item, stale = false)
             }
         }
         loadPreviewImage(imageView, card, item)
@@ -1377,12 +1391,15 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     private fun pictureKey(item: TapeItem): String = "${viewModel.bookId}|${viewModel.buildId}|${item.key}"
 
     /** The card takes the proportions of its picture: nothing is cropped (§2). */
-    private fun showPicture(imageView: ImageView, card: MaterialCardView, bmp: Bitmap) {
+    private fun showPicture(imageView: ImageView, card: MaterialCardView, item: TapeItem, bmp: Bitmap) {
         imageView.setImageBitmap(bmp)
         imageView.visibility = View.VISIBLE
         imageView.scaleType = ImageView.ScaleType.CENTER_CROP
         imageView.imageTintList = null
-        hidePreviewMissing(card)
+        cardText(card)?.visibility = View.GONE
+        val stale = isStale(item)
+        if (stale) imageView.mute() else imageView.unmute()
+        setCaption(card, item, stale)
         binding?.carouselRow?.setRatio(card, bmp.height.toFloat() / bmp.width)
     }
 
@@ -1393,7 +1410,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             if (bmp != null) {
                 pictures.put(pictureKey(item), bmp)
-                showPicture(imageView, card, bmp)
+                showPicture(imageView, card, item, bmp)
             } else {
                 showPreviewMissing(imageView, card, item)
             }
@@ -1402,6 +1419,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
 
     private fun showPreviewMissing(imageView: ImageView, card: MaterialCardView, item: TapeItem) {
         pictures.remove(pictureKey(item))
+        imageView.unmute()
         binding?.carouselRow?.setRatio(card, null)
         // A page / a unit with text shows the text on paper instead of the icon;
         // anything else keeps the image-off icon (web parity CardMissing).
@@ -1421,41 +1439,31 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                 MaterialColors.getColor(imageView, com.google.android.material.R.attr.colorOnSurfaceVariant)
             )
         }
-        val label = getString(R.string.iu_not_generated)
-        val b = binding
-        when (card.id) {
-            R.id.currentUnitCard -> {
-                b?.currentIuLabel?.text = label
-                b?.currentIuLabel?.visibility = View.VISIBLE
-            }
-            R.id.prevUnitCard -> {
-                b?.prevIuLabel?.text = label
-                b?.prevIuLabel?.visibility = View.VISIBLE
-            }
-            R.id.nextUnitCard -> {
-                b?.nextIuLabel?.text = label
-                b?.nextIuLabel?.visibility = View.VISIBLE
-            }
-        }
+        setCaption(card, item, stale = false, missing = true)
     }
 
-    private fun hidePreviewMissing(card: MaterialCardView) {
-        val b = binding
-        cardText(card)?.visibility = View.GONE
-        when (card.id) {
-            R.id.currentUnitCard -> {
-                // currentIuLabel text is managed by updateCarousel —
-                // don't clear it, just revert visibility if showPreviewMissing set it.
-                // Next updateCarousel will set the correct "Unit X" label.
-                b?.currentIuLabel?.visibility = View.VISIBLE
-            }
-            R.id.prevUnitCard -> {
-                b?.prevIuLabel?.visibility = View.GONE
-            }
-            R.id.nextUnitCard -> {
-                b?.nextIuLabel?.visibility = View.GONE
-            }
+    /** The plate at the bottom of a card: the current one always has it, a neighbour — when
+     *  there is something to say. An outdated picture — in the colours of a warning, with a hint. */
+    private fun setCaption(card: MaterialCardView, item: TapeItem, stale: Boolean, missing: Boolean = false) {
+        val b = binding ?: return
+        val current = card.id == R.id.currentUnitCard
+        val label = when (card.id) {
+            R.id.currentUnitCard -> b.currentIuLabel
+            R.id.prevUnitCard -> b.prevIuLabel
+            R.id.nextUnitCard -> b.nextIuLabel
+            else -> return
         }
+        label.text = when {
+            missing -> getString(R.string.iu_not_generated)
+            stale && !current -> getString(R.string.image_stale)
+            current -> pictureLabel(item)
+            else -> ""
+        }
+        label.isVisible = current || stale || missing
+        fun color(attr: Int) = MaterialColors.getColor(label, attr)
+        label.setBackgroundColor(if (stale) color(com.google.android.material.R.attr.colorErrorContainer) else 0x66000000)
+        label.setTextColor(if (stale) color(com.google.android.material.R.attr.colorOnErrorContainer) else android.graphics.Color.WHITE)
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(card, if (stale) getString(R.string.image_stale_hint) else null)
     }
 
     private fun navigateUnit(delta: Int) {

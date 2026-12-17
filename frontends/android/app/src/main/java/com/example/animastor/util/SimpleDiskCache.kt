@@ -31,12 +31,17 @@ class SimpleDiskCache(
         return null
     }
 
-    /** Delete every file of [type] whose sanitized name starts with [prefix]. */
+    /** The file of [type] whose key starts with [prefix]; of several — the latest. */
+    fun findByPrefix(type: String, prefix: String): File? =
+        dirs[type]?.listFiles()?.filter { it.name.startsWith(sanitize(prefix)) }?.maxByOrNull { it.lastModified() }
+
+    /** Delete every file of [type] whose key starts with [prefix]. */
     fun removeByPrefix(type: String, prefix: String): Int {
         val dir = dirs[type] ?: return 0
+        val start = sanitize(prefix)
         var removed = 0
         dir.listFiles()?.forEach { f ->
-            if (f.name.startsWith(prefix) && f.delete()) removed++
+            if (f.name.startsWith(start) && f.delete()) removed++
         }
         return removed
     }
