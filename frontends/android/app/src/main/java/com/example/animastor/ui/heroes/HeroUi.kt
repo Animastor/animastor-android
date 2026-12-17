@@ -32,7 +32,8 @@ internal fun Context.heroStr(key: String, vararg args: Any): String {
 
 internal fun Context.uiText(t: UiText): String = when (t) {
     is UiText.Raw -> t.text
-    is UiText.Key -> heroStr(t.name, *t.args.toTypedArray())
+    is UiText.Key -> heroStr(t.name, *t.args.map { if (it is UiText) uiText(it) else it }.toTypedArray())
+    is UiText.Joined -> t.parts.joinToString(t.separator) { uiText(it) }
 }
 
 internal fun Context.attrColor(attr: Int, view: View): Int = MaterialColors.getColor(view, attr)

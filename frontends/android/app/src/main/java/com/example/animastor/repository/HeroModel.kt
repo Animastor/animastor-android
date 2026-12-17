@@ -966,6 +966,10 @@ object HeroModel {
         "face_too_small" -> "hero_img_problem_face_too_small"
         "face_share_review" -> "hero_img_problem_face_share_review"
         "uploaded_not_checked" -> "hero_img_uploaded"
+        "feet_cut" -> "hero_img_problem_feet_cut"
+        "waist_failed" -> "hero_img_problem_waist_failed"
+        "no_identity" -> "hero_img_problem_no_identity"
+        "node_outdated" -> "hero_img_problem_node_outdated"
         else -> null
     }
 
@@ -991,5 +995,35 @@ object HeroModel {
     val IMAGE_REF_ERROR_CODES = listOf(
         "image_reference_episodic", "image_reference_uses_base", "reference_locked",
         "image_reference_pending", "image_reference_series_exhausted", "candidate_not_verified",
+        "image_reference_portrait_required", "candidate_without_waist",
     )
+
+    /**
+     * The server answers 409 reference_locked only for a usable reference pinned by a PERSON:
+     * one pinned by code (origin auto) may be made again and replaced at once.
+     */
+    fun imageReferenceLocked(d: ImageCandidatesResponse?): Boolean =
+        d?.reference != null && d.reference_state == "ok" && d.reference_origin != "auto"
+
+    /** The day limit of series is spent: «Создать заново» resets the count. */
+    fun seriesExhausted(d: ImageCandidatesResponse?): Boolean {
+        val s = d?.series ?: return false
+        return (s.in_window ?: return false) >= (s.per_day ?: return false)
+    }
+
+    /** A candidate of A without its waist crop is never pinned (409 candidate_without_waist). */
+    fun hasWaist(c: ImageCandidate): Boolean = !c.waist_name.isNullOrEmpty()
+
+    /** Whole percents of the likeness to the portrait — only to compare two candidates, there is no threshold. */
+    fun similarityPercent(c: ImageCandidate): Int? = c.check?.similarity?.let { Math.round(it * 100).toInt() }
+
+    /** The texts of the marks: all of them, and those whose side the appearance leaves unclear. */
+    data class MarksText(val all: String, val unclear: String)
+
+    fun marksText(r: LookImageRefs?): MarksText? {
+        if (r?.check_marks != true) return null
+        val marks = r.marks.orEmpty().filter { !it.text.isNullOrEmpty() }
+        fun join(list: List<AppearanceMark>) = list.joinToString(", ") { "«${it.text}»" }
+        return MarksText(join(marks), join(marks.filter { it.side_clear == false }))
+    }
 }

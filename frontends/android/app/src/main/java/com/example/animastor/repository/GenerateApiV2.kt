@@ -120,6 +120,15 @@ data class GenCommand(
     val skipped: Map<String, List<String>>? = null,
     /** AUTO_VOICE_REFERENCE.md: voices this audio command makes first (name null = narrator) */
     val voices_preparing: List<GenVoicePreparing>? = null,
+    /** IMAGE_REFERENCES.md §5: hero references the images of this command wait for */
+    val image_refs_preparing: List<GenImageRefPreparing>? = null,
+)
+
+data class GenImageRefPreparing(
+    val hero_id: String = "",
+    val look: String? = null,
+    val name: String? = null,
+    val status: String? = null,
 )
 
 data class GenVoicePreparing(
@@ -229,6 +238,8 @@ object GenerateApiV2 {
             retrying = !failed && !done && !cancelled && t.retrying > 0,
             voices_preparing = if (layer == "audio") voicesPreparing(c) else null,
             voice_skipped = if (layer == "audio") voiceSkippedCount(c) else 0,
+            image_refs_preparing = if (layer == "image") imageRefsPreparingNames(c) else null,
+            image_ref_skipped = if (layer == "image") imageRefSkippedCount(c) else 0,
         )
     }
 
@@ -248,6 +259,17 @@ object GenerateApiV2 {
     /** Scenes skipped because a voice could not be made (В2) or is broken (В6), unique. */
     fun voiceSkippedCount(c: GenCommand?): Int =
         VOICE_SKIP_REASONS.flatMap { c?.skipped?.get(it).orEmpty() }.toSet().size
+
+    // ── IMAGE_REFERENCES.md §5 (2026-12-17); mirror of web generateApi.ts ──
+    /** Scenes whose hero reference could not be made / is broken / was lost. */
+    val IMAGE_REF_SKIP_REASONS = listOf("skipped_image_reference_failed", "skipped_image_reference_broken", "skipped_image_reference_wait_lost")
+
+    /** «Юра, Анна» — the heroes whose references an image command prepares, each once; null — none. */
+    fun imageRefsPreparingNames(c: GenCommand?): String? =
+        c?.image_refs_preparing?.takeIf { it.isNotEmpty() }?.distinctBy { it.hero_id }?.joinToString(", ") { it.name?.ifBlank { null } ?: it.hero_id }
+
+    fun imageRefSkippedCount(c: GenCommand?): Int =
+        IMAGE_REF_SKIP_REASONS.flatMap { c?.skipped?.get(it).orEmpty() }.toSet().size
 
     /** GET /generate/progress (or a stream event's `progress`) → the Generator row model. */
     fun aggregateToPanel(agg: GenProgress?): ProgressPanelResponse {

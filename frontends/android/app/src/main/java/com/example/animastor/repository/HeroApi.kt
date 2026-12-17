@@ -153,6 +153,31 @@ interface HeroApi {
         @Path("lookId") lookId: String,
     ): Response<ResponseBody>
 
+    /** Both references of a look — portrait and A — and the marks; 404 on a server before stage 2. */
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/looks/{lookId}/image-refs")
+    suspend fun lookImageRefs(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("lookId") lookId: String,
+    ): Response<ResponseBody>
+
+    /** The pinned look reference A. */
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/looks/{lookId}/outfit")
+    suspend fun lookOutfit(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Path("lookId") lookId: String,
+        @Query("variant") variant: String,
+    ): Response<ResponseBody>
+
+    /** Ready frames of the hero look that are out of date (a READ). */
+    @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/affected")
+    suspend fun imageRefsAffected(
+        @Path("bookId") bookId: String,
+        @Path("heroId") heroId: String,
+        @Query("look") look: String,
+    ): Response<ResponseBody>
+
     // ── Portrait candidates of a look (IMAGE_REFERENCES.md §6.4) ──────
 
     @GET("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/candidates")
@@ -198,6 +223,7 @@ interface HeroApi {
         @Path("bookId") bookId: String,
         @Path("heroId") heroId: String,
         @Query("look") look: String,
+        @Query("kind") kind: String?,
     ): Response<ResponseBody>
 
     @POST("/api/v1/book/{bookId}/heroes/{heroId}/image-refs/auto-reset")
@@ -325,6 +351,11 @@ data class ImageCandidate(
     val name: String = "",
     val candidate_id: String? = null,
     val look: String? = null,
+    /** portrait | full_body (the look reference A — the hero in the clothes of the look). */
+    val kind: String? = null,
+    /** A only: the file of the waist crop; null — no crop, the candidate cannot be pinned. */
+    val waist_name: String? = null,
+    val check: ImageCandidateCheck? = null,
     /** pending | ready | failed */
     val status: String? = null,
     val source: String? = null,
@@ -336,7 +367,7 @@ data class ImageCandidate(
     val seed: Long? = null,
     /** approved | review | retry_needed */
     val verdict: String? = null,
-    /** Machine codes: blank | no_check | no_face | multiple_faces | face_too_small. */
+    /** Machine codes: blank | no_check | no_face | multiple_faces | face_too_small | feet_cut | waist_failed. */
     val problems: List<String>? = null,
     val warnings: List<String>? = null,
     val score: Double? = null,
@@ -351,6 +382,9 @@ data class ImageCandidate(
     val error: String? = null,
     val error_class: String? = null,
 )
+
+/** What the check measured; `similarity` — likeness to the portrait, 0..1. */
+data class ImageCandidateCheck(val similarity: Double? = null, val feet_in_frame: Boolean? = null)
 
 /** A manual candidate series: series S, candidate N. */
 data class ImageSeriesKey(val series: Int? = null, val n: Int? = null)
@@ -377,6 +411,34 @@ data class ImageCandidatesResponse(
     val reference_broken: Boolean? = null,
     /** {in_window, per_day} of the manual series limit. */
     val series: ImageSeriesState? = null,
+    // The look reference A only (HERO_CARD.md §6): what it is made from.
+    val clothes: String? = null,
+    val clothes_empty: Boolean? = null,
+    val portrait_ready: Boolean? = null,
+    /** outfit_changed | portrait_changed */
+    val stale_reasons: List<String>? = null,
+)
+
+/** A mark the model may put on the wrong side (Р25); side_clear false — the text does not say whose side. */
+data class AppearanceMark(val text: String? = null, val side: String? = null, val side_clear: Boolean? = null)
+
+/** GET …/looks/:lookId/image-refs — both references of a look. */
+data class LookImageRefs(
+    val look: String? = null,
+    val episodic: String? = null,
+    val check_marks: Boolean? = null,
+    val marks: List<AppearanceMark>? = null,
+    val portrait: ImageCandidatesResponse? = null,
+    val outfit: ImageCandidatesResponse? = null,
+)
+
+/** Ready frames that are out of date (GET …/image-refs/affected, GET …/image-profile/affected). */
+data class ImagesAffected(
+    /** frames + video_scenes */
+    val affected_count: Int? = null,
+    val frames: Int = 0,
+    val video_scenes: Int? = null,
+    val scenes: List<VoiceAffectedScene>? = null,
 )
 
 /** 200 of a hero / look mutation — the scenes whose image / video became stale. */
@@ -391,6 +453,10 @@ class HeroRepository(private val api: HeroApi) {
     private val json = "application/json; charset=utf-8".toMediaType()
 
     companion object {
+        const val KIND_PORTRAIT = "portrait"
+        /** The look reference A — the hero from head to toe in the clothes of the look. */
+        const val KIND_OUTFIT = "full_body"
+
         /** Nulls are part of the contract here (block removal, field clearing, release). */
         val heroGson: Gson = GsonBuilder().serializeNulls().create()
         private val plainGson = Gson()
@@ -582,9 +648,39 @@ class HeroRepository(private val api: HeroApi) {
     suspend fun listImageCandidates(bookId: String, heroId: String, look: String): ImageCandidatesResponse =
         plainGson.fromJson(call { api.listImageCandidates(bookId, heroId, look) }, ImageCandidatesResponse::class.java)
 
-    /** EXPLICIT command: one manual portrait series (m-<series>-1, then -2). */
-    suspend fun createImageCandidates(bookId: String, heroId: String, look: String, action: ClientAction): JsonObject =
-        call { api.createImageCandidates(bookId, heroId, body(linkedMapOf("look" to look, "client_action" to action))) }
+    /** `kind` goes only for A: without it the routes work with the portrait, as before stage 2. */
+    private fun ofKind(look: String, kind: String): LinkedHashMap<String, Any?> =
+        linkedMapOf<String, Any?>("look" to look).apply { if (kind != KIND_PORTRAIT) put("kind", kind) }
+
+    /** EXPLICIT command: one manual series (m-<series>-1, then -2; A — m-a<series>-…). */
+    suspend fun createImageCandidates(bookId: String, heroId: String, look: String, action: ClientAction, kind: String = KIND_PORTRAIT): JsonObject =
+        call { api.createImageCandidates(bookId, heroId, body(ofKind(look, kind).apply { put("client_action", action) })) }
+
+    /** READ: both references of a look and the marks. */
+    suspend fun lookImageRefs(bookId: String, heroId: String, look: String): LookImageRefs =
+        plainGson.fromJson(call { api.lookImageRefs(bookId, heroId, look) }, LookImageRefs::class.java)
+
+    /** The pinned A of a look (READ). */
+    suspend fun outfitImage(bookId: String, heroId: String, look: String): ByteArray {
+        val res = api.lookOutfit(bookId, heroId, look, "full")
+        if (!res.isSuccessful) throw toError(res.code(), res.errorBody()?.string())
+        return res.body()?.bytes() ?: ByteArray(0)
+    }
+
+    /** READ: ready frames of this hero look that are out of date with the current references. */
+    suspend fun imageRefsAffected(bookId: String, heroId: String, look: String): ImagesAffected =
+        plainGson.fromJson(call { api.imageRefsAffected(bookId, heroId, look) }, ImagesAffected::class.java)
+
+    /** EXPLICIT command: the images (only them) of the scenes with out-of-date frames. */
+    suspend fun generateAffectedImages(bookId: String, a: ImagesAffected, clientActionId: String): JsonObject {
+        val payload = linkedMapOf<String, Any?>(
+            "scope" to linkedMapOf("level" to "scenes", "scene_ids" to a.scenes.orEmpty().mapNotNull { it.scene_id }.distinct()),
+            "layers" to listOf("image"),
+            "mode" to "missing",
+            "client_action_id" to clientActionId,
+        )
+        return call { api.generate(bookId, body(payload)) }
+    }
 
     /** An own portrait — stored without a face check (verdict review). */
     suspend fun uploadImageCandidate(bookId: String, heroId: String, fileName: String, mime: String, bytes: ByteArray, look: String): JsonObject {
@@ -602,12 +698,12 @@ class HeroRepository(private val api: HeroApi) {
         return call { api.pinImageReference(bookId, heroId, body(payload)) }
     }
 
-    suspend fun clearImageReference(bookId: String, heroId: String, look: String): JsonObject =
-        call { api.clearImageReference(bookId, heroId, look) }
+    suspend fun clearImageReference(bookId: String, heroId: String, look: String, kind: String = KIND_PORTRAIT): JsonObject =
+        call { api.clearImageReference(bookId, heroId, look, kind.takeIf { it != KIND_PORTRAIT }) }
 
-    /** «Создать заново»: unpin a missing / mismatch portrait and reset the series count. */
-    suspend fun resetImageReference(bookId: String, heroId: String, look: String): JsonObject =
-        call { api.resetImageReference(bookId, heroId, body(mapOf("look" to look))) }
+    /** «Создать заново»: unpin a missing / mismatch reference and reset the series count. Starts nothing. */
+    suspend fun resetImageReference(bookId: String, heroId: String, look: String, kind: String = KIND_PORTRAIT): JsonObject =
+        call { api.resetImageReference(bookId, heroId, body(ofKind(look, kind))) }
 
     /** The picture of a candidate (READ). */
     suspend fun imageCandidateFile(bookId: String, heroId: String, name: String): ByteArray {

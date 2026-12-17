@@ -746,6 +746,8 @@ class GenerateViewModel(
         object BookHasNoText : GenerationResult()
         /** AUTO_VOICE_REFERENCE.md: 409 voice_reference_required / auto_exhausted — no task was created. */
         data class VoiceRequired(val autoExhausted: Boolean, val characterIds: List<String>) : GenerationResult()
+        /** IMAGE_REFERENCES.md §5.2: 409 image_reference_required / image_reference_auto_exhausted — no task was created. */
+        data class ImageRefRequired(val autoExhausted: Boolean, val characterIds: List<String>) : GenerationResult()
     }
 
     fun startGeneration(
@@ -835,6 +837,10 @@ class GenerateViewModel(
                         is TaskStatusHelpers.StartError.VoiceRequired -> {
                             settleRefusedStart(armed)
                             onResult(GenerationResult.VoiceRequired(err.autoExhausted, err.characterIds))
+                        }
+                        is TaskStatusHelpers.StartError.ImageRefRequired -> {
+                            settleRefusedStart(armed)
+                            onResult(GenerationResult.ImageRefRequired(err.autoExhausted, err.characterIds))
                         }
                     }
                 }
@@ -2235,7 +2241,9 @@ class GenerateViewModel(
                 retryMax = sw.retry_max,
                 retryAt = sw.retry_at,
                 voicesPreparing = sw.voices_preparing,
-                voiceSkipped = sw.voice_skipped
+                voiceSkipped = sw.voice_skipped,
+                imageRefsPreparing = sw.image_refs_preparing,
+                imageRefSkipped = sw.image_ref_skipped
             ))
         }
 
@@ -2464,7 +2472,11 @@ data class TaskRow(
     /** AUTO_VOICE_REFERENCE.md: «Готовим голоса: …» (`narrator` = the narrator). */
     val voicesPreparing: List<String>? = null,
     /** AUTO_VOICE_REFERENCE.md: «Пропущено сцен: N — голос не удалось создать». */
-    val voiceSkipped: Int = 0
+    val voiceSkipped: Int = 0,
+    /** IMAGE_REFERENCES.md §5: «Готовим референсы: Юра, Анна». */
+    val imageRefsPreparing: String? = null,
+    /** «Пропущено сцен: N — нет референса героя». */
+    val imageRefSkipped: Int = 0
 )
 
 /**

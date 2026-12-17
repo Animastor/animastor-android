@@ -214,6 +214,143 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- ── Images of this book: the image profile (IMAGE_REFERENCES.md §2), image section only ── -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/imageProfileCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="1dp"
+                style="@style/Widget.Animastor.Card">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/image_profile_title"
+                        android:textSize="13sp"
+                        android:textColor="?attr/colorOnSurface"
+                        android:letterSpacing="0.06"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/imageProfileSeg"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal"
+                        android:background="@drawable/bg_segmented"
+                        android:padding="4dp">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/imageProfilePassport"
+                            style="@style/Widget.Animastor.SegButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            android:layout_weight="1"
+                            android:paddingHorizontal="8dp"
+                            android:text="@string/image_profile_passport" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/imageProfileReference"
+                            style="@style/Widget.Animastor.SegButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            android:layout_weight="1"
+                            android:paddingHorizontal="8dp"
+                            android:text="@string/image_profile_reference" />
+
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/imageProfileHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textSize="12sp"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <TextView
+                        android:id="@+id/imageModeLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/image_mode_label"
+                        android:textStyle="bold"
+                        android:textSize="13sp"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <LinearLayout
+                        android:id="@+id/imageModeSeg"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal"
+                        android:background="@drawable/bg_segmented"
+                        android:padding="4dp">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/imageModeQuality"
+                            style="@style/Widget.Animastor.SegButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            android:layout_weight="1"
+                            android:paddingHorizontal="8dp"
+                            android:text="@string/image_mode_quality" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/imageModeDraft"
+                            style="@style/Widget.Animastor.SegButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            android:layout_weight="1"
+                            android:paddingHorizontal="8dp"
+                            android:text="@string/image_mode_draft" />
+
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/imageModeHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/image_mode_hint"
+                        android:textSize="12sp"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <TextView
+                        android:id="@+id/imageProfileSaved"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:visibility="gone"
+                        android:textSize="13sp"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/imageProfileOpenGenerator"
+                        style="@style/Widget.Animastor.Button.Outlined"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/image_profile_open_generator"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- ── Profile Section ── -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
@@ -264,6 +401,16 @@
                         android:text="@string/settings_profiles_saved_and_applied"
                         android:textSize="12sp"
                         android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <TextView
+                        android:id="@+id/profileGlobalOff"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/image_profile_global_off"
+                        android:textSize="12sp"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:visibility="gone" />
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

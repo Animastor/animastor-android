@@ -405,7 +405,7 @@ class HeroModelTest {
     }
 
     @Test fun `every machine problem code gets human words`() {
-        for (code in listOf("blank", "no_check", "no_face", "multiple_faces", "face_too_small", "face_share_review", "uploaded_not_checked")) {
+        for (code in listOf("blank", "no_check", "no_face", "multiple_faces", "face_too_small", "face_share_review", "uploaded_not_checked", "feet_cut", "waist_failed", "no_identity", "node_outdated")) {
             assertTrue(code, HeroModel.imageProblemKey(code)!!.startsWith("hero_img_"))
         }
         assertNull(HeroModel.imageProblemKey("unknown"))
@@ -417,7 +417,8 @@ class HeroModelTest {
         assertEquals("hero_img_episodic_no_passport", HeroModel.episodicKey("no_passport"))
         assertEquals("hero_img_episodic_appearance_empty", HeroModel.episodicKey("appearance_empty"))
         assertEquals(
-            listOf("image_reference_episodic", "image_reference_uses_base", "reference_locked", "image_reference_pending", "image_reference_series_exhausted", "candidate_not_verified"),
+            listOf("image_reference_episodic", "image_reference_uses_base", "reference_locked", "image_reference_pending", "image_reference_series_exhausted", "candidate_not_verified",
+                "image_reference_portrait_required", "candidate_without_waist"),
             HeroFixtures.imageRefErrorCodes,
         )
     }
