@@ -179,7 +179,8 @@
           "series": {
             "series": 1,
             "n": 1
-          }
+          },
+          "check_feet": false
         },
         {
           "name": "coat.m-a1-2.png",
@@ -212,7 +213,8 @@
           "series": {
             "series": 1,
             "n": 2
-          }
+          },
+          "check_feet": false
         }
       ],
       "pending": false,
@@ -234,7 +236,8 @@
       "series": {
         "in_window": 1,
         "per_day": 2
-      }
+      },
+      "check_feet": false
     }
   },
   "outfit_reference": {
@@ -327,6 +330,82 @@
           "waist_name": null,
           "overridable": true,
           "pinned": false
+        }
+      ]
+    },
+    "feet_near_edge": {
+      "check_feet": true,
+      "reference_state": "ok",
+      "reference_freshness": "fresh",
+      "reference_origin": null,
+      "candidates": [
+        {
+          "name": "coat.m-a1-1.png",
+          "candidate_id": "m-a1-1",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "ready",
+          "source": "generated",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "width": 1024,
+          "height": 1360,
+          "verdict": "review",
+          "problems": [],
+          "warnings": [
+            "feet_near_edge"
+          ],
+          "score": 62,
+          "check": {
+            "face_count": 1,
+            "feet_in_frame": true,
+            "similarity": 0.62,
+            "teeth": 0
+          },
+          "waist_name": "coat.m-a1-1.waist.png",
+          "overridable": false,
+          "verification_override": false,
+          "pinned": false,
+          "origin": null,
+          "auto": null,
+          "series": {
+            "series": 1,
+            "n": 1
+          },
+          "check_feet": true
+        },
+        {
+          "name": "coat.m-a1-2.png",
+          "candidate_id": "m-a1-2",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "ready",
+          "source": "generated",
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "width": 1024,
+          "height": 1360,
+          "verdict": "review",
+          "problems": [],
+          "warnings": [
+            "feet_near_edge"
+          ],
+          "score": 58,
+          "check": {
+            "face_count": 1,
+            "feet_in_frame": false,
+            "similarity": 0.58,
+            "teeth": 0
+          },
+          "waist_name": "coat.m-a1-2.waist.png",
+          "overridable": true,
+          "verification_override": false,
+          "pinned": false,
+          "origin": null,
+          "auto": null,
+          "series": {
+            "series": 1,
+            "n": 2
+          },
+          "check_feet": true
         }
       ]
     }
@@ -720,5 +799,13 @@
       "ru": "Не удалось создать референс-картинку: yura, anna (две попытки за сутки). Откройте карточку героя: закрепите вариант или нажмите «Создать заново».",
       "en": "Could not create the reference picture: yura, anna (two attempts today). Open the hero card: pin an option or press “Create again”."
     }
-  ]
+  ],
+  "feet_note": {
+    "ru": "Проверьте ступни: подошвы у края кадра",
+    "en": "Check the feet: the soles are at the edge of the frame"
+  },
+  "feet_hint": {
+    "ru": "Если ноги обрезаны, создайте новые варианты",
+    "en": "If the feet are cut off, create new options"
+  }
 }

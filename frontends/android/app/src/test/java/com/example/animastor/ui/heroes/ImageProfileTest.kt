@@ -73,7 +73,7 @@ class ImageProfileTest {
         val refs = obj("look_refs").deepCopy()
         val outfit = refs.getAsJsonObject("outfit")
         if (kind != null) obj("outfit_patch", kind).entrySet().forEach { outfit.add(it.key, it.value) }
-        if (kind in listOf("pinned_person", "pinned_auto", "stale_outfit", "stale_portrait", "broken")) {
+        if (kind in listOf("pinned_person", "pinned_auto", "stale_outfit", "stale_portrait", "broken", "feet_near_edge")) {
             outfit.add("reference", obj("outfit_reference"))
             outfit.getAsJsonArray("candidates").first().asJsonObject.addProperty("pinned", true)
         }
@@ -267,6 +267,25 @@ class ImageProfileTest {
         assertEquals("«tattoo of an anchor»", marks("no_side")!!.unclear)
         for (lang in listOf("ru", "en")) str(lang, "hero_marks_unclear", listOf("x")).let { assertTrue(it, it.contains("her left") && it.contains("his left")) }
         assertEquals("Проверьте приметы", str("ru", "hero_marks_title"))
+    }
+
+    @Test fun `feet - check_feet candidate says «Проверьте ступни», pinned outfit adds the hint, ru and en from the fixture`() {
+        for (lang in listOf("ru", "en")) {
+            assertEquals(fx.getAsJsonObject("feet_note").get(lang).asString, str(lang, "hero_feet_note"))
+            assertEquals(fx.getAsJsonObject("feet_hint").get(lang).asString, str(lang, "hero_outfit_feet_hint"))
+        }
+        val b = block("feet_near_edge")
+        assertTrue(b.checkFeet); assertFalse(block().checkFeet)
+        val cand = b.options.first { it.c.candidate_id == "m-a1-2" }
+        assertEquals(true, cand.c.check_feet)
+        for (lang in listOf("ru", "en")) {
+            val note = str(lang, "hero_feet_note")
+            val line = HeroOutfitLogic.candidateLine(cand.c) { key, args -> str(lang, key, args) }
+            assertTrue(line, line.contains(note)); assertFalse(line, line.contains(str(lang, "hero_img_cand_rejected")))
+        }
+        val dialog = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
+        assertTrue(dialog.contains("if (b.checkFeet) outfitBox.addView(banner("))
+        assertTrue(dialog.contains("if (o.c.check_feet == true) box.addView(banner("))
     }
 
     @Test fun `clothes_empty - the block warns and the dialog asks before the series`() {

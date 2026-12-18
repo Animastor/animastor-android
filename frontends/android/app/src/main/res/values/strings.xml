@@ -1375,6 +1375,8 @@
     <string name="hero_marks_title">Check the marks</string>
     <string name="hero_marks_text">The model mixes up sides. Compare the pictures with the description: %1$s.</string>
     <string name="hero_marks_unclear">The side is unclear: %1$s. Write it from the hero in the appearance: “her left …” or “his left …”.</string>
+    <string name="hero_feet_note">Check the feet: the soles are at the edge of the frame</string>
+    <string name="hero_outfit_feet_hint">If the feet are cut off, create new options</string>
     <string name="hero_img_affected">Images out of date: %1$s</string>
     <string name="hero_img_affected_video">Scene videos out of date too: %1$s</string>
     <string name="hero_img_affected_go">Generate images</string>

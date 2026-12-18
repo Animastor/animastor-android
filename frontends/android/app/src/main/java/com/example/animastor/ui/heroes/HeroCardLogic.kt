@@ -111,6 +111,8 @@ object HeroCardLogic {
 
     /** The verdict in words: «не прошёл: лицо слишком мелкое» (no machine codes). */
     fun imageCandidateText(c: com.example.animastor.repository.ImageCandidate, str: (String, List<Any>) -> String): String {
+        // A with the soles at the bottom edge (feet_near_edge): review, not a failure.
+        if (c.check_feet == true) return str("hero_feet_note", emptyList())
         val line = HeroModel.imageCandidateLine(c.status, c.verdict, c.problems, c.error, c.warnings)
         val words = line.detail.mapNotNull { HeroModel.imageProblemKey(it) }.joinToString("; ") { str(it, emptyList()) }
         return str(line.key, emptyList()) + if (words.isEmpty()) "" else ": $words"

@@ -370,6 +370,8 @@ data class ImageCandidate(
     /** Machine codes: blank | no_check | no_face | multiple_faces | face_too_small | feet_cut | waist_failed. */
     val problems: List<String>? = null,
     val warnings: List<String>? = null,
+    /** A only: the soles reach the bottom edge (`feet_near_edge`) — «Проверьте ступни». */
+    val check_feet: Boolean? = null,
     val score: Double? = null,
     /** The server accepts POST /reference {override: true} (retry_needed). */
     val overridable: Boolean? = null,
@@ -417,6 +419,8 @@ data class ImageCandidatesResponse(
     val portrait_ready: Boolean? = null,
     /** outfit_changed | portrait_changed */
     val stale_reasons: List<String>? = null,
+    /** The pinned A has the soles at the bottom edge: «Проверьте ступни» and the hint. */
+    val check_feet: Boolean? = null,
 )
 
 /** A mark the model may put on the wrong side (Р25); side_clear false — the text does not say whose side. */

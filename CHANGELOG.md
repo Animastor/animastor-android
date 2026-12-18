@@ -3,6 +3,14 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.11 (48) — 2026-12-18 — «Проверьте ступни» у рефа A (ветка `feat/hero-check-feet`)
+
+- Нормативно — `animastor-docs` `05-frontend/HERO_CARD.md` §6, `architecture/ANDROID_WEB_PARITY.md`.
+- Кандидат A с `check_feet: true` — жёлтая строка «Проверьте ступни: подошвы у края кадра» вместо вердикта «не прошёл».
+  Закреплённый реф A с `outfit.check_feet: true` — та же пометка и подсказка «Если ноги обрезаны, создайте новые варианты».
+  Ключи `hero_feet_note`, `hero_outfit_feet_hint` (ru/en); без поля — ничего. Общая с web фикстура `imageProfile.fixture.json`.
+- Версия 0.8.11 (48); APK release собран, не выложен. Тесты: `ImageProfileTest` (JVM), `testDebugUnitTest` — файл OK.
+
 ## 0.8.10 (47) — 2026-12-18 — экраны автоматических референсов и карточка героя (ветка `feat/image-refs-auto-ui`)
 
 - Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §2, §5.4, §8.1, `05-frontend/HERO_CARD.md` §6, `VBOOK_V5_API.md` §4.6, §5.
