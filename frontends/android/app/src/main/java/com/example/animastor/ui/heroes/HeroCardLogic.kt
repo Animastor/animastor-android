@@ -77,6 +77,7 @@ object HeroCardLogic {
 
     /** 409 codes whose text depends on the reference (HERO_CARD.md §6); null — the common text of [errorText]. */
     private fun refCodeKey(code: String?, about: RefAbout): String? = when (code) {
+        "no_reference_worker" -> "hero_err_no_reference_worker"
         "image_reference_portrait_required" -> "hero_err_outfit_portrait_required"
         "candidate_without_waist" -> "hero_err_outfit_without_waist"
         "reference_locked" -> when (about) { RefAbout.OUTFIT -> "hero_err_outfit_locked"; RefAbout.VOICE -> "hero_err_voice_locked"; else -> null }

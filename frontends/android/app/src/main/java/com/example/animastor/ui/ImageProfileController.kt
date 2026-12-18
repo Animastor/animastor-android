@@ -8,31 +8,46 @@ import com.example.animastor.ui.heroes.UiText
 import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 
-/** How the frames of a book are drawn (IMAGE_REFERENCES.md §2): passport | reference, and quality | draft of the latter. */
-data class ImageProfile(val profile: String, val mode: String) {
+/** How the frames of a book are drawn (IMAGE_REFERENCES.md §2): the path is automatic, quality | draft is the setting. */
+data class ImageProfile(val profile: String, val mode: String, val pathReason: String? = null) {
     val isReference: Boolean get() = profile == REFERENCE
+
+    /** The reason of the text path to show: no_reference_worker | null. */
+    val isTextNoWorker: Boolean get() = !isReference && pathReason == NO_REFERENCE_WORKER
+
+    /** The string key of the path line's second part. */
+    val pathReasonKey: String get() = when {
+        isReference -> "image_path_reference"
+        isTextNoWorker -> "image_path_text_no_worker"
+        else -> "image_path_text"
+    }
 
     companion object {
         const val PASSPORT = "passport"
         const val REFERENCE = "reference"
         const val QUALITY = "quality"
         const val DRAFT = "draft"
+        const val NO_REFERENCE_WORKER = "no_reference_worker"
 
         /** null — a server before stage 2: it has no such setting and the card is not shown. */
         fun of(cfg: LayerConfigResponse?): ImageProfile? = when (cfg?.image_profile) {
-            PASSPORT, REFERENCE -> ImageProfile(cfg.image_profile, if (cfg.image_reference_mode == DRAFT) DRAFT else QUALITY)
+            PASSPORT, REFERENCE -> ImageProfile(
+                cfg.image_profile,
+                if (cfg.image_reference_mode == DRAFT) DRAFT else QUALITY,
+                cfg.image_path_reason,
+            )
             else -> null
         }
     }
 }
 
 /**
- * «Картинки этой книги» in the layer settings (web ImageProfileCard.tsx): a choice is saved only
- * after the dialog told how many ready images go out of date. Nothing is generated.
+ * «Картинки этой книги» in the layer settings (web ImageProfileCard.tsx): only the mode is
+ * chosen and saved after the dialog told how many ready images go out of date. Nothing is generated.
  */
 class ImageProfileController(private val repo: Repository, private val bookId: String, var current: ImageProfile) {
-    /** The choice being confirmed; null — no dialog. */
-    var ask: ImageProfile? = null
+    /** The mode being confirmed; null — no dialog. */
+    var ask: String? = null
         private set
     var affected: ImagesAffected? = null
         private set
@@ -46,17 +61,17 @@ class ImageProfileController(private val repo: Repository, private val bookId: S
 
     val canApply: Boolean get() = ask != null && affected != null && !saving
 
-    /** READ: the count for this choice; nothing is written. */
-    suspend fun pick(next: ImageProfile) {
-        if (next == current || saving) return
-        ask = next; affected = null; error = null; saved = null
+    /** READ: the count for this mode; nothing is written. */
+    suspend fun pick(nextMode: String) {
+        if (nextMode == current.mode || saving) return
+        ask = nextMode; affected = null; error = null; saved = null
         try {
-            val found = repo.imageProfileAffected(bookId, next.profile, next.mode)
-            if (ask === next) affected = found // the count of a cancelled or replaced choice is ignored
+            val found = repo.imageProfileAffected(bookId, nextMode)
+            if (ask == nextMode) affected = found // the count of a cancelled or replaced choice is ignored
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (ask === next) error = errorText(e)
+            if (ask == nextMode) error = errorText(e)
         }
     }
 
@@ -64,13 +79,13 @@ class ImageProfileController(private val repo: Repository, private val bookId: S
 
     /** «Сменить» — only with the count on screen. */
     suspend fun apply(): Boolean {
-        val next = ask ?: return false
+        val nextMode = ask ?: return false
         val count = affected
         if (count == null || saving) return false
         saving = true; error = null
         return try {
-            repo.putImageProfile(bookId, next.profile, next.mode)
-            current = next
+            val res = repo.putImageProfile(bookId, nextMode)
+            current = ImageProfile.of(res) ?: current.copy(mode = nextMode)
             saved = count.frames
             ask = null
             true
@@ -86,9 +101,8 @@ class ImageProfileController(private val repo: Repository, private val bookId: S
 
     /** The lines of the confirmation. */
     fun dialogLines(): List<UiText> {
-        val next = ask ?: return emptyList()
-        val name = UiText.Key(if (next.isReference) "image_profile_reference" else "image_profile_passport")
-        val title = if (next.isReference) UiText.Joined(listOf(name, UiText.Key(if (next.mode == ImageProfile.DRAFT) "image_mode_draft" else "image_mode_quality")), " · ") else name
+        val nextMode = ask ?: return emptyList()
+        val title = UiText.Key(if (nextMode == ImageProfile.DRAFT) "image_mode_draft" else "image_mode_quality")
         val a = affected
         return listOfNotNull(
             title,

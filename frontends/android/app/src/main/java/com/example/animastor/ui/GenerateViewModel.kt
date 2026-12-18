@@ -12,6 +12,7 @@ import com.example.animastor.network.ProgressStream
 import com.example.animastor.network.GenProgressStream
 import com.example.animastor.repository.GenProgress
 import com.example.animastor.repository.GenerateApiV2
+import com.example.animastor.repository.GenImageRefsText
 import com.example.animastor.repository.GenerateStopRequest
 import com.example.animastor.network.ConnectivityObserver
 import com.example.animastor.network.RetrofitClient
@@ -521,6 +522,10 @@ class GenerateViewModel(
     private val _layerConfigLoaded = MutableStateFlow(false)
     val layerConfigLoadedFlow: StateFlow<Boolean> = _layerConfigLoaded.asStateFlow()
 
+    /** IMAGE_REFERENCES.md §2, §8.1: the actual path of the book from GET /layer-config. */
+    private val _imagePath = MutableStateFlow<ImageProfile?>(null)
+    val imagePathFlow: StateFlow<ImageProfile?> = _imagePath.asStateFlow()
+
     // ── Layer-config write serialization (E2E 02.11) ─────────────
     // One PUT per user action: LayerConfigSync coalesces one action's
     // setters, keeps at most one PUT on the wire and always sends the latest
@@ -640,11 +645,13 @@ class GenerateViewModel(
     suspend fun loadLayerConfig() {
         val currentBookId = bookId
         if (currentBookId.isBlank()) {
+            _imagePath.value = null
             _layerConfigLoaded.value = true
             return
         }
         runCatching { _repository.getLayerConfig(currentBookId) }
             .onSuccess { cfg ->
+                _imagePath.value = ImageProfile.of(cfg)
                 _audioEnabled.value = cfg.audio_enabled
                 imageEnabled = cfg.image_enabled
                 _videoEnabled.value = cfg.video_enabled
@@ -669,6 +676,7 @@ class GenerateViewModel(
             }
             .onFailure { e ->
                 Log.w(TAG, "loadLayerConfig failed: ${e.message}")
+                _imagePath.value = null
                 _layerConfigLoaded.value = true
             }
     }
@@ -2243,6 +2251,7 @@ class GenerateViewModel(
                 voicesPreparing = sw.voices_preparing,
                 voiceSkipped = sw.voice_skipped,
                 imageRefsPreparing = sw.image_refs_preparing,
+                imageRefsText = sw.image_refs_text.orEmpty(),
                 imageRefSkipped = sw.image_ref_skipped
             ))
         }
@@ -2475,6 +2484,8 @@ data class TaskRow(
     val voiceSkipped: Int = 0,
     /** IMAGE_REFERENCES.md §5: «Готовим референсы: Юра, Анна». */
     val imageRefsPreparing: String? = null,
+    /** IMAGE_REFERENCES.md §5.4: heroes drawn from the text and why. */
+    val imageRefsText: List<GenImageRefsText> = emptyList(),
     /** «Пропущено сцен: N — нет референса героя». */
     val imageRefSkipped: Int = 0
 )

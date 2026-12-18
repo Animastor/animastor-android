@@ -1,9 +1,23 @@
 {
   "_comment": "Image profile «reference»: answers of the backend (HERO_CARD.md §6, IMAGE_REFERENCES.md §6.4) and the texts of the card. The SAME file lies in animastor-web (frontends/app/src/features/heroes/imageProfile.fixture.json) and animastor-android (app/src/test/resources/imageProfile.fixture.json): change both.",
   "layer_config": {
-    "new_passport": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "passport", "image_reference_mode": "quality" },
-    "new_reference": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "reference", "image_reference_mode": "quality" },
+    "new_passport": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "passport", "image_path_reason": "no_reference_worker", "image_reference_mode": "quality" },
+    "new_reference": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "reference", "image_path_reason": null, "image_reference_mode": "quality" },
+    "new_draft": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "reference", "image_path_reason": null, "image_reference_mode": "draft" },
     "old_server": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30 }
+  },
+  "path_lines": {
+    "reference": { "ru": "Путь книги: по референсам", "en": "Book path: from references" },
+    "text_no_worker": { "ru": "Путь книги: по тексту: нет ноды с Edit-2511", "en": "Book path: from text: no node with Edit-2511" }
+  },
+  "image_states": {
+    "book_id": "b1", "build_id": "build_b1", "items": [
+      { "gen_chapter_id": "_pages", "gen_scene_id": "pg-1", "units": { "page": { "state": "ready", "version": "p1" } } },
+      { "gen_chapter_id": "ch-0", "gen_scene_id": "sc-1", "units": {
+        "iu0000": { "state": "no_reference", "version": "nr1", "reason": "no_reference_worker" },
+        "iu0001": { "state": "stale", "version": "st1" }
+      } }
+    ]
   },
   "profile_affected": {
     "some": { "book_id": "b1", "image_profile": "reference", "image_reference_mode": "quality", "affected_count": 7, "frames": 5, "video_scenes": 2, "scenes": [{ "chapter_id": "ch-000001", "scene_id": "sc-000011", "unit_ids": ["iu-1", "iu-2", "iu-3", "iu-4", "iu-5"], "video_ready": true }] },
@@ -66,7 +80,16 @@
       "skipped_needs_audio": ["sc-000099"]
     },
     "names": "Юра, anna",
-    "skipped_count": 4
+    "skipped_count": 4,
+    "image_refs_text": [
+      { "hero_id": "svetlana", "look": "base", "name": "Светлана", "reason": "clothes_empty" },
+      { "hero_id": "yura", "look": "coat", "name": "Юра", "reason": "reference_broken" },
+      { "hero_id": "anna", "look": "base", "name": "anna", "reason": "auto_exhausted" },
+      { "hero_id": "ivan", "look": "base", "name": "Иван", "reason": "auto_failed" }
+    ],
+    "image_path": { "image_profile": "passport", "reason": "no_reference_worker" },
+    "image_refs_text_ru": "По тексту: Светлана — одежда не описана; Юра — референс не работает; anna — серии на сегодня закончились; Иван — референс не удалось создать",
+    "image_refs_text_en": "From text: Светлана — clothes are not described; Юра — the reference does not work; anna — no series left today; Иван — could not create the reference"
   },
   "errors": [
     { "about": "profile", "status": 409, "body": { "command_id": "c1", "error": "image_profile_busy", "code": "image_profile_busy", "message": "images of this book are being generated" },
@@ -90,6 +113,9 @@
     { "about": "portrait", "status": 409, "body": { "overridable": true, "error": "candidate_not_verified", "code": "candidate_not_verified", "message": "x" },
       "ru": "Проверка портрета не пройдена. Нажмите «Использовать всё равно», если он подходит.",
       "en": "The portrait did not pass the check. Press “Use anyway” if it fits." },
+    { "about": "portrait", "status": 409, "body": { "error": "no_reference_worker", "code": "no_reference_worker", "message": "x" },
+      "ru": "Нет узла для референсов (нужен Edit-2511). Кадры рисуются по тексту; создать референс нельзя, пока узел не появится.",
+      "en": "No node for references (Edit-2511 is required). Frames are drawn from the text; a reference cannot be created until the node appears." },
     { "about": "outfit", "status": 409, "body": { "reason": "appearance_empty", "error": "image_reference_episodic", "code": "image_reference_episodic", "message": "x" },
       "ru": "У облика пустая внешность — сначала опишите внешность.",
       "en": "The look has an empty appearance — describe the appearance first." },
@@ -111,6 +137,9 @@
     { "about": "outfit", "status": 409, "body": { "problems": ["waist_failed"], "error": "candidate_without_waist", "code": "candidate_without_waist", "message": "x" },
       "ru": "Этот вариант нельзя закрепить: на нём не нашли лицо, обрезать по пояс нечего. Создайте новые варианты.",
       "en": "This option cannot be pinned: no face was found, so there is no waist crop. Create new options." },
+    { "about": "outfit", "status": 409, "body": { "error": "no_reference_worker", "code": "no_reference_worker", "message": "x" },
+      "ru": "Нет узла для референсов (нужен Edit-2511). Кадры рисуются по тексту; создать референс нельзя, пока узел не появится.",
+      "en": "No node for references (Edit-2511 is required). Frames are drawn from the text; a reference cannot be created until the node appears." },
     { "about": "voice", "status": 409, "body": { "error": "reference_locked", "code": "reference_locked", "message": "x" },
       "ru": "Референс голоса закреплён. Сначала открепите его.",
       "en": "A voice reference is pinned. Unpin it first." },

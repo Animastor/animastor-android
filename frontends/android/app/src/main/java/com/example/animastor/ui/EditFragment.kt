@@ -1255,11 +1255,19 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         is TapeItem.Unit -> "${getString(R.string.navigate_unit)} ${item.unitIndex + 1}"
     }
 
-    /** The same with «устарело» when the frame changed after its picture was made (§7.5). */
-    private fun pictureLabel(item: TapeItem): String =
-        tapeLabel(item).let { if (isStale(item)) getString(R.string.image_stale_label, it) else it }
+    /** The same with «устарело» when the frame changed after its picture was made (§7.5)
+     *  or «без референса» when it was drawn from the text for want of a node. */
+    private fun pictureLabel(item: TapeItem): String {
+        val label = tapeLabel(item)
+        return when {
+            isStale(item) -> getString(R.string.image_stale_label, label)
+            isNoReference(item) -> getString(R.string.image_no_reference_label, label)
+            else -> label
+        }
+    }
 
     private fun isStale(item: TapeItem): Boolean = editor.images.of(item)?.stale == true
+    private fun isNoReference(item: TapeItem): Boolean = editor.images.of(item)?.noReference == true
 
     /** The type badge of a page card — page_kind in words. An unknown kind still
      *  gets a word: the card is a page either way (web parity pageKindLabel). */
@@ -1348,7 +1356,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             if (known != null) showPicture(imageView, card, item, known) else {
                 imageView.setImageBitmap(null)
                 cardText(card)?.visibility = View.GONE
-                setCaption(card, item, stale = false)
+                setCaption(card, item, stale = false, noReference = isNoReference(item))
             }
         }
         loadPreviewImage(imageView, card, item)
@@ -1398,8 +1406,9 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         imageView.imageTintList = null
         cardText(card)?.visibility = View.GONE
         val stale = isStale(item)
+        val noReference = isNoReference(item)
         if (stale) imageView.mute() else imageView.unmute()
-        setCaption(card, item, stale)
+        setCaption(card, item, stale, noReference = noReference)
         binding?.carouselRow?.setRatio(card, bmp.height.toFloat() / bmp.width)
     }
 
@@ -1443,8 +1452,9 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     }
 
     /** The plate at the bottom of a card: the current one always has it, a neighbour — when
-     *  there is something to say. An outdated picture — in the colours of a warning, with a hint. */
-    private fun setCaption(card: MaterialCardView, item: TapeItem, stale: Boolean, missing: Boolean = false) {
+     *  there is something to say. An outdated picture — in the colours of a warning, with a hint;
+     *  a picture drawn from the text — with «без референса», not a warning and not dimmed. */
+    private fun setCaption(card: MaterialCardView, item: TapeItem, stale: Boolean, missing: Boolean = false, noReference: Boolean = false) {
         val b = binding ?: return
         val current = card.id == R.id.currentUnitCard
         val label = when (card.id) {
@@ -1456,14 +1466,20 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
         label.text = when {
             missing -> getString(R.string.iu_not_generated)
             stale && !current -> getString(R.string.image_stale)
+            noReference && !current -> getString(R.string.image_no_reference)
             current -> pictureLabel(item)
             else -> ""
         }
-        label.isVisible = current || stale || missing
+        label.isVisible = current || stale || noReference || missing
         fun color(attr: Int) = MaterialColors.getColor(label, attr)
         label.setBackgroundColor(if (stale) color(com.google.android.material.R.attr.colorErrorContainer) else 0x66000000)
         label.setTextColor(if (stale) color(com.google.android.material.R.attr.colorOnErrorContainer) else android.graphics.Color.WHITE)
-        androidx.appcompat.widget.TooltipCompat.setTooltipText(card, if (stale) getString(R.string.image_stale_hint) else null)
+        val hint = when {
+            stale -> R.string.image_stale_hint
+            noReference -> R.string.image_no_reference_hint
+            else -> null
+        }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(card, hint?.let { getString(it) })
     }
 
     private fun navigateUnit(delta: Int) {

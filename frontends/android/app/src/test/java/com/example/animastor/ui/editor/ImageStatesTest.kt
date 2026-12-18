@@ -53,6 +53,29 @@ class ImageStatesTest {
         assertEquals(listOf("b1"), asked)
     }
 
+    @Test fun `no_reference is its own state, not stale`() {
+        val fx = Gson().fromJson(javaClass.getResource("/imageProfile.fixture.json")!!.readText(), com.google.gson.JsonObject::class.java).getAsJsonObject("image_states")
+        val answer = Gson().fromJson(fx, ImageStatesResponse::class.java)
+        reply = { answer }
+        images.follow("b1")
+        val a = TapeItem.Unit("ch-0", "sc-1", SceneUnit(id = "iu0000"), 0)
+        val b = TapeItem.Unit("ch-0", "sc-1", SceneUnit(id = "iu0001"), 1)
+        assertEquals(ImageState(false, "nr1", true), images.of(a))
+        assertEquals(ImageState(true, "st1"), images.of(b))
+    }
+
+    @Test fun `a failure clears both stale and no_reference`() = runBlocking {
+        val fx = Gson().fromJson(javaClass.getResource("/imageProfile.fixture.json")!!.readText(), com.google.gson.JsonObject::class.java).getAsJsonObject("image_states")
+        reply = { Gson().fromJson(fx, ImageStatesResponse::class.java) }
+        images.follow("b1")
+        val a = TapeItem.Unit("ch-0", "sc-1", SceneUnit(id = "iu0000"), 0)
+        assertEquals(true, images.of(a)!!.noReference)
+        reply = { throw IOException("offline") }
+        images.reread()
+        settle()
+        assertEquals(ImageState(false, "nr1", false), images.of(a))
+    }
+
     @Test fun `changes in a row make one request, a failure removes the marks and keeps the versions`() = runBlocking {
         images.follow("b1")
         reply = { throw IOException("offline") }

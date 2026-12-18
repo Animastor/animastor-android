@@ -384,12 +384,12 @@ class Repository(
         return api.getLayerConfig(bookId)
     }
 
-    suspend fun imageProfileAffected(bookId: String, profile: String, mode: String): ImagesAffected =
-        api.imageProfileAffected(bookId, profile, mode)
+    suspend fun imageProfileAffected(bookId: String, mode: String): ImagesAffected =
+        api.imageProfileAffected(bookId, mode)
 
-    /** Only these two fields: the backend keeps the rest of layer-config. Starts no generation. */
-    suspend fun putImageProfile(bookId: String, profile: String, mode: String): LayerConfigResponse =
-        api.putLayerConfig(bookId, LayerConfigUpdate(image_profile = profile, image_reference_mode = mode))
+    /** Only the mode: image_profile is ignored by the server (IMAGE_REFERENCES.md §2). Starts no generation. */
+    suspend fun putImageProfile(bookId: String, mode: String): LayerConfigResponse =
+        api.putLayerConfig(bookId, LayerConfigUpdate(image_reference_mode = mode))
 
     suspend fun putLayerConfig(bookId: String, update: LayerConfigUpdate): LayerConfigResponse {
         Log.i("Repo", "putLayerConfig: $bookId update=$update")
