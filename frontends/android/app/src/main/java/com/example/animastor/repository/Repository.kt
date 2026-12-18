@@ -221,6 +221,7 @@ class Repository(
     // unique, otherwise regenerates it); units also get their appended index.
 
     suspend fun createBlankBook(languageTag: String): BlankBookResponse {
+        AuthStore.noteUserAction() // explicit action: a 401 here may open sign-in even after «not now»
         Log.i("Repo", "createBlankBook language=$languageTag")
         // Web parity: frontends/app/src/app/theme.ts resolveLanguage() —
         // { language: 'ru' | 'en' }, no hardcoded title.
@@ -329,6 +330,7 @@ class Repository(
     }
 
     suspend fun exportBookStream(bookId: String, buildId: String, destFile: File, onProgress: ((Float) -> Unit)? = null): File {
+        AuthStore.noteUserAction() // explicit action: a 401 here may open sign-in even after «not now»
         Log.i("Repo", "exportBook: $bookId build=$buildId")
         try {
             return streamToFile(api.exportBook(bookId, buildId), destFile, "exportBook", onProgress)
@@ -359,6 +361,7 @@ class Repository(
     }
 
     suspend fun downloadBookStream(bookId: String, destFile: File, onProgress: ((Float) -> Unit)? = null): File {
+        AuthStore.noteUserAction() // explicit action: a 401 here may open sign-in even after «not now»
         Log.i("Repo", "downloadBook: $bookId")
         try {
             return streamToFile(api.downloadBook(bookId), destFile, "downloadBook", onProgress)
@@ -375,6 +378,7 @@ class Repository(
 
     /** Generate API v2: POST /generate — one command per click (client_action_id). */
     suspend fun generate(bookId: String, body: GenerateRequestBody): GenerateResponse {
+        AuthStore.noteUserAction() // explicit action: a 401 here may open sign-in even after «not now»
         Log.i("Repo", "generate: $bookId layers=${body.layers} mode=${body.mode} scope=${body.scope.level} ch=${body.scope.chapter_id} sc=${body.scope.scene_id} client_action_id=${body.client_action_id}")
         return api.generate(bookId, body)
     }
@@ -577,6 +581,7 @@ class Repository(
     // ======================================================
 
     suspend fun importBook(file: File): ImportResponse {
+        AuthStore.noteUserAction() // explicit action: a 401 here may open sign-in even after «not now»
         Log.i("Repo", "importBook: ${file.name}")
         val requestFile = file.asRequestBody()
         val multipart = MultipartBody.Part.createFormData("file", file.name, requestFile)
@@ -598,6 +603,7 @@ class Repository(
     }
 
     suspend fun bootstrapBook(bookId: String): BootstrapResponse {
+        AuthStore.noteUserAction() // «Generate VBook» click
         Log.i("Repo", "bootstrapBook: $bookId")
         return try {
             val response = bootstrapApi.bootstrapBook(bookId)
@@ -629,6 +635,7 @@ class Repository(
     }
 
     suspend fun bootstrapNextWindow(bookId: String): BootstrapNextWindowResponse {
+        AuthStore.noteUserAction() // «Generate VBook» click
         Log.i("Repo", "bootstrapNextWindow: $bookId")
         return try {
             val response = bootstrapApi.bootstrapNextWindow(bookId)

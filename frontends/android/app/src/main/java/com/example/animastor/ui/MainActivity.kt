@@ -205,6 +205,8 @@ class MainActivity : AppCompatActivity() {
         // refresh /auth/me on tap, show login/register or account panel; on
         // auth change isolate/restore the book session for the new identity.
         binding.authButton.setOnClickListener {
+            // Explicit: opens even after «not now» (AuthStore.noteUserAction).
+            AuthStore.noteUserAction()
             lifecycleScope.launch {
                 AuthStore.refresh()
                 val before = AuthStore.state.value
@@ -215,7 +217,9 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch { AuthStore.refresh() }
         // Sign-in-only action refused (401): open the login dialog once
-        // (web parity: UserMenu loginPrompt effect).
+        // (web parity: UserMenu loginPrompt effect). AuthDialog keeps one
+        // window for the app — a prompt while it is on screen adds nothing;
+        // after «not now» AuthStore does not bump the prompt at all.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 AuthStore.loginPrompt.collect { n ->
@@ -289,6 +293,8 @@ class MainActivity : AppCompatActivity() {
         findGenerateIconView()
 
         binding.bottomNavigation.setOnItemSelectedListener { item ->
+            // A screen change ends «not now»: the next sign-in-only answer may prompt again.
+            AuthStore.noteUserAction()
             val tag = when (item.itemId) {
                 R.id.fileFragment -> "FileFragment"
                 R.id.editFragment -> "EditFragment"

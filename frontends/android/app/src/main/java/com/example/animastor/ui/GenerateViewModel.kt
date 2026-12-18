@@ -280,6 +280,7 @@ class GenerateViewModel(
                 Log.d(TAG, "checkAndRestoreGenerationState: no active workers")
             }
         } catch (e: Exception) {
+            pollLoginPause.onFailure(e)
             Log.w(TAG, "checkAndRestoreGenerationState failed: ${e.message}")
         }
     }
@@ -461,6 +462,10 @@ class GenerateViewModel(
 
     @Volatile private var _firstWindowDone = false
 
+    /** Generator polls got 401: paused until sign-in, the screen shows «sign in» ([PollLoginPause]). */
+    val pollLoginPause = PollLoginPause()
+    val pollsNeedLogin: StateFlow<Boolean> get() = pollLoginPause.paused
+
     /** Set true when SSE import_complete event arrives (F10). */
     @Volatile private var _importCompleteReceived = false
 
@@ -483,6 +488,13 @@ class GenerateViewModel(
                     Log.d(TAG, "invalidation: $event — cleared book JSON caches")
                 }
             }
+        }
+        // Signed in (or out — the next 401 pauses again): the paused polls run again.
+        viewModelScope.launch {
+            com.example.animastor.repository.AuthStore.state
+                .map { it.user?.id ?: it.user?.username }
+                .distinctUntilChanged()
+                .collect { pollLoginPause.resume() }
         }
     }
 
@@ -729,6 +741,7 @@ class GenerateViewModel(
                 Log.i(TAG, "loadLayerConfig: a=${cfg.audio_enabled} i=${cfg.image_enabled} v=${cfg.video_enabled} vb=${cfg.vbook_enabled} am=$analysisMode ap=$analysisParallelism")
             }
             .onFailure { e ->
+                pollLoginPause.onFailure(e)
                 Log.w(TAG, "loadLayerConfig failed: ${e.message}")
                 _imagePath.value = null
                 _layerConfigLoaded.value = true
@@ -741,12 +754,14 @@ class GenerateViewModel(
             _hasAssets.value = false
             return
         }
+        if (pollLoginPause.paused.value) return // 401 — no use asking again until sign-in
         runCatching { _repository.getAssetsState(currentBookId) }
             .onSuccess { state ->
                 _hasAssets.value = state.has_assets
                 Log.d(TAG, "refreshAssetsState: has_assets=${state.has_assets} (audio=${state.audio_ready}/${state.total}, pages=${state.pages?.total})")
             }
             .onFailure { e ->
+                pollLoginPause.onFailure(e)
                 Log.w(TAG, "refreshAssetsState failed: ${e.message}")
             }
     }

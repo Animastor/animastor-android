@@ -1,5 +1,8 @@
 package com.example.animastor.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.text.InputType
@@ -35,10 +38,27 @@ import retrofit2.HttpException
  * [com.example.animastor.network.PersistentCookieJar] — this dialog never
  * touches tokens directly, it only calls the auth endpoints and refreshes
  * [AuthStore].
+ *
+ * One window for the whole app ([window]): a call while the form or the
+ * account panel is on screen creates nothing — a burst of 401 used to stack
+ * one AlertDialog per answer. Closing the form without signing in is «not
+ * now» ([AuthStore.dismissedWithoutLogin]): automatic prompts stay quiet
+ * until an explicit action (reports/2026-12-18/android-auth-dialog-loop.md).
  */
 object AuthDialog {
 
     private enum class Mode { LOGIN, REGISTER }
+
+    private val window = SingleWindow<AlertDialog> { d -> d.isShowing && activityAlive(d.context) }
+
+    private fun activityAlive(context: Context): Boolean {
+        var c: Context? = context
+        while (c is ContextWrapper) {
+            if (c is Activity) return !c.isFinishing && !c.isDestroyed
+            c = c.baseContext
+        }
+        return true
+    }
 
     /**
      * Show the auth dialog for the current [AuthStore] state.
@@ -50,16 +70,15 @@ object AuthDialog {
 
         val me = AuthStore.state.value
 
-        if (me.authenticated && me.user != null) {
-            showAccountPanel(activity, onAuthChanged, onMyBooks, ::dp)
-            return
+        window.tryOpen {
+            if (me.authenticated && me.user != null) showAccountPanel(activity, onAuthChanged, onMyBooks, ::dp)
+            else showAuthForm(activity, Mode.LOGIN, onAuthChanged, ::dp)
         }
-        showAuthForm(activity, Mode.LOGIN, onAuthChanged, ::dp)
     }
 
     // ── authenticated panel: username + workspace + logout ─────────────
 
-    private fun showAccountPanel(activity: FragmentActivity, onAuthChanged: () -> Unit, onMyBooks: (() -> Unit)?, dp: (Int) -> Int) {
+    private fun showAccountPanel(activity: FragmentActivity, onAuthChanged: () -> Unit, onMyBooks: (() -> Unit)?, dp: (Int) -> Int): AlertDialog {
         val me = AuthStore.state.value
 
         val root = LinearLayout(activity).apply {
@@ -92,6 +111,7 @@ object AuthDialog {
 
         val dialog = AlertDialog.Builder(activity).setView(root).create()
         applyDialogSurface(activity, dialog)
+        dialog.setOnDismissListener { window.closed(dialog) }
 
         // «Мои книги» — the Library on its «Мои книги» tab (web parity: UserMenu item).
         if (onMyBooks != null) {
@@ -125,12 +145,14 @@ object AuthDialog {
         }
         root.addView(logout)
         dialog.show()
+        return dialog
     }
 
     // ── login / register form ──────────────────────────────────────────
 
-    private fun showAuthForm(activity: FragmentActivity, initialMode: Mode, onAuthChanged: () -> Unit, dp: (Int) -> Int) {
+    private fun showAuthForm(activity: FragmentActivity, initialMode: Mode, onAuthChanged: () -> Unit, dp: (Int) -> Int): AlertDialog {
         var mode = initialMode
+        var signedIn = false
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -178,6 +200,11 @@ object AuthDialog {
 
         val dialog = AlertDialog.Builder(activity).create()
         applyDialogSurface(activity, dialog)
+        // Cancel, Back, a tap outside: «not now» — no automatic prompt until an explicit action.
+        dialog.setOnDismissListener {
+            window.closed(dialog)
+            if (!signedIn) AuthStore.dismissedWithoutLogin()
+        }
 
         val switchButton = MaterialButton(
             activity, null, com.google.android.material.R.attr.borderlessButtonStyle
@@ -237,6 +264,7 @@ object AuthDialog {
                 try {
                     if (mode == Mode.REGISTER) AuthStore.register(username, password, email.ifEmpty { null })
                     else AuthStore.login(username, password)
+                    signedIn = true
                     dialog.dismiss()
                     onAuthChanged()
                 } catch (e: Throwable) {
@@ -263,6 +291,7 @@ object AuthDialog {
         applyMode()
         dialog.show()
         usernameInput.requestFocus()
+        return dialog
     }
 
     // ── helpers ────────────────────────────────────────────────────────

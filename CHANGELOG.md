@@ -3,6 +3,21 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.12 (49) — 2026-12-18 — окно входа не открывается пачкой (ветка `fix/auth-dialog-loop`)
+
+- Нормативно — `animastor-docs` `architecture/AUTH_IMPLEMENTATION.md` §4, `architecture/ANDROID_WEB_PARITY.md`.
+- Одно окно входа на приложение (`SingleWindow` в `AuthDialog`): пока форма или панель аккаунта на экране, новое окно не создаётся.
+- «Отмена» = «не сейчас» (`AuthStore.dismissedWithoutLogin`): после закрытия формы без входа автоматические приглашения не
+  открываются до явного действия — кнопка аккаунта, генерация, VBook, импорт, экспорт/скачивание, новая книга, смена экрана
+  (`AuthStore.noteUserAction`) — или до входа.
+- Фоновые GET не зовут вход (`LoginRequiredInterceptor.isBackground`): к `events|version|image-states` добавлены
+  `generate/progress`, `generate/stream`, `progress-stream`, `agent-status`, `status`, `assets-state`, `layer-config`.
+  `POST`/`PUT` по тем же путям приглашают, как раньше.
+- Генератор при 401 не крутит опрос: пауза до входа (`PollLoginPause`), в строке сводки — «Войдите, чтобы видеть книгу и ход
+  генерации». Без открытой книги прогресс не опрашивается. `ResilientReloader`: `LoginRequiredException` не повторяется.
+- Версия 0.8.12 (49). Тесты: `LoginRequiredInterceptorTest`, `AuthStoreAutoPromptTest`, `SingleWindowTest`, `PollLoginPauseTest`;
+  `testDebugUnitTest` 628/0. Отчёт — `reports/2026-12-18/android-auth-dialog-loop.md`.
+
 ## 0.8.11 (48) — 2026-12-18 — «Проверьте ступни» у рефа A (ветка `feat/hero-check-feet`)
 
 - Нормативно — `animastor-docs` `05-frontend/HERO_CARD.md` §6, `architecture/ANDROID_WEB_PARITY.md`.
