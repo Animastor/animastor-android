@@ -2,19 +2,26 @@ package com.example.animastor.ui.heroes
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.Uri
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
+import com.example.animastor.R
 import com.example.animastor.repository.BehaviourGlobals
 import com.example.animastor.repository.Hero
 import com.example.animastor.repository.HeroDraft
@@ -76,6 +83,8 @@ class HeroCardDialog(
     private val onOpenPlace: OpenPlace,
     private val data: () -> Data,
     private val onNavigate: (chapterId: String, sceneId: String?) -> Unit,
+    /** A portrait/outfit series was created: its orchestration command_id (nav-icon pulse). */
+    private val onSeriesStarted: (String) -> Unit = {},
     /** Ask the host fragment for a file; the callback gets (uri, name, mime) or nothing. */
     private val pickFile: (mime: String, cb: (Uri) -> Unit) -> Unit,
     private val readUri: (Uri) -> Triple<String, String, ByteArray>?,
@@ -100,6 +109,7 @@ class HeroCardDialog(
     private var pollJob: Job? = null
     private var imagePollJob: Job? = null
     private var player: MediaPlayer? = null
+    private var zoomDialog: Dialog? = null
     /** The look whose portrait / candidates are shown (IMAGE_REFERENCES.md, stage 4). */
     private var selectedLook = HeroModel.BASE_LOOK
     private val imageBox = column(ctx)
@@ -150,7 +160,51 @@ class HeroCardDialog(
         }
     }
 
-    override fun dismiss() { if (dialog.isShowing) dialog.dismiss() }
+    override fun dismiss() { zoomDialog?.dismiss(); if (dialog.isShowing) dialog.dismiss() }
+
+    /** Full-size picture over the card: X, a tap outside, Esc and Android Back close it. */
+    private fun showHeroZoom(load: suspend () -> ByteArray, label: String) {
+        val d = Dialog(ctx, android.R.style.Theme_DeviceDefault_DayNight)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        d.setContentView(R.layout.dialog_edit_zoom)
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val img = d.findViewById<ImageView>(R.id.zoomImage)
+        val fallback = d.findViewById<View>(R.id.zoomFallback)
+        d.findViewById<TextView>(R.id.zoomLabel)?.text = label
+        d.findViewById<View>(R.id.zoomBackdrop)?.setOnClickListener { d.dismiss() }
+        d.findViewById<View>(R.id.zoomClose)?.setOnClickListener { d.dismiss() }
+        img?.setOnClickListener { /* consume — a tap on the picture does not close it */ }
+        d.setOnKeyListener { _, keyCode, event ->
+            if ((keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) && event.action == KeyEvent.ACTION_UP) {
+                d.dismiss(); true
+            } else false
+        }
+        d.setOnDismissListener { if (zoomDialog === d) zoomDialog = null }
+        zoomDialog?.dismiss()
+        zoomDialog = d
+        d.show()
+        scope.launch {
+            try {
+                val bytes = load()
+                val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                if (!d.isShowing) return@launch
+                if (bmp != null) {
+                    img?.setImageBitmap(bmp)
+                    img?.visibility = View.VISIBLE
+                    fallback?.visibility = View.GONE
+                } else {
+                    img?.visibility = View.GONE
+                    fallback?.visibility = View.VISIBLE
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (d.isShowing) { img?.visibility = View.GONE; fallback?.visibility = View.VISIBLE }
+            }
+        }
+    }
 
     /** Bring a draft field of this hero on screen. */
     override fun focusField(key: String, field: String): Boolean = focusPlace(content, DraftStore.placeOf(key, field))
@@ -529,11 +583,12 @@ class HeroCardDialog(
     }
 
     /** A square portrait frame; [load] is a READ, failures leave the placeholder; [sha] null — nothing to load. */
-    private fun portraitView(sha: String?, size: Int, load: suspend () -> ByteArray): ImageView =
+    private fun portraitView(sha: String?, size: Int, load: suspend () -> ByteArray, onZoom: (() -> Unit)? = null): ImageView =
         ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(ctx.attrColor(com.google.android.material.R.attr.colorSurfaceVariant, this))
             layoutParams = LinearLayout.LayoutParams(ctx.dp(size), ctx.dp(size))
+            if (onZoom != null) { isClickable = true; setOnClickListener { onZoom() } }
             if (sha == null) return@apply
             faceThumbs.get(sha)?.let { setImageBitmap(it); return@apply }
             scope.launch {
@@ -571,7 +626,9 @@ class HeroCardDialog(
                 cornerRadius = ctx.dp(8).toFloat()
                 setStroke(ctx.dp(1), ctx.attrColor(if (selectedLook == lookId) com.google.android.material.R.attr.colorPrimary else com.google.android.material.R.attr.colorOutline, card))
             }
-            card.addView(portraitView(HeroCardLogic.shownSha(ref, state), 96) { controller.portraitBytes(lookId) }.muted(state == "outdated"))
+            val shownSha = HeroCardLogic.shownSha(ref, state)
+            card.addView(portraitView(shownSha, 96, { controller.portraitBytes(lookId) },
+                if (shownSha != null) ({ showHeroZoom({ controller.portraitBytes(lookId) }, labelText) }) else null).muted(state == "outdated"))
             card.addView(label(ctx, labelText, 12f, bold = true))
             card.addView(hint(ctx, if (ref == null) ctx.heroStr("hero_img_state_none") else ctx.heroStr(HeroModel.imageStateKey(state))))
             if (asBase && ref != null && ref === baseRef) card.addView(chip(ctx, ctx.heroStr("hero_img_as_base")))
@@ -619,7 +676,9 @@ class HeroCardDialog(
         if (pinned?.verification_override == true) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")))
         ref?.let {
             val rowRef = row(ctx)
-            rowRef.addView(portraitView(HeroCardLogic.shownSha(it, state), 72) { controller.portraitBytes(lookId) }.muted(state == "outdated"))
+            val pinnedSha = HeroCardLogic.shownSha(it, state)
+            rowRef.addView(portraitView(pinnedSha, 72, { controller.portraitBytes(lookId) },
+                if (pinnedSha != null) ({ showHeroZoom({ controller.portraitBytes(lookId) }, ctx.heroStr("hero_img_ref")) }) else null).muted(state == "outdated"))
             val meta = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
             pinned?.let { c ->
                 meta.addView(label(ctx, listOfNotNull(c.candidate_id, candidateText(c)).joinToString(" · "), 13f).apply { tag = "image-pinned-verdict" })
@@ -649,7 +708,7 @@ class HeroCardDialog(
             val actions = row(ctx)
             actions.addView(button(ctx, "✨ " + ctx.heroStr(if (ref != null && !broken) "hero_stale_regenerate" else "hero_img_create")) {
                 val action = HeroCardLogic.clickAction(HeroCardLogic.SOURCE_IMAGE_DESIGN)
-                launchAction { controller.createPortraits(lookId, action) }
+                launchSeries { controller.createPortraits(lookId, action) }
             }.apply { isEnabled = !controller.busy && data.pending != true; tag = "hero-img-create" })
             actions.addView(button(ctx, "+ " + ctx.heroStr("hero_img_upload_own")) {
                 pickFile("image/*") { uri ->
@@ -706,7 +765,8 @@ class HeroCardDialog(
         else b.clothes?.let { outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_clothes", it))) }
 
         data.reference?.let { ref ->
-            if (!b.broken) outfitBox.addView(outfitPicture(ref.sha256, 144) { controller.outfitBytes(lookId) }.muted(b.stale).apply { contentDescription = ctx.heroStr("hero_outfit_title") })
+            if (!b.broken) outfitBox.addView(outfitPicture(ref.sha256, 144, { controller.outfitBytes(lookId) },
+                { showHeroZoom({ controller.outfitBytes(lookId) }, ctx.heroStr("hero_outfit_title")) }).muted(b.stale).apply { contentDescription = ctx.heroStr("hero_outfit_title") })
             b.pinned?.let { outfitBox.addView(label(ctx, HeroOutfitLogic.candidateLine(it, str), 13f)) }
             outfitBox.addView(hint(ctx, listOfNotNull(ref.model, ref.file?.let(::refFileName)).joinToString(" · ")))
             b.hintKey?.let { outfitBox.addView(banner(ctx, ctx.heroStr(it), "warn")) }
@@ -750,7 +810,7 @@ class HeroCardDialog(
 
     private fun createOutfit(lookId: String) {
         val action = HeroCardLogic.clickAction(HeroOutfitLogic.SOURCE_DESIGN)
-        launchAction { controller.createOutfit(lookId, action) }
+        launchSeries { controller.createOutfit(lookId, action) }
     }
 
     /** clothes_empty: the clothes will be random — asked before the series, not after. */
@@ -765,7 +825,13 @@ class HeroCardDialog(
 
     private fun outfitOption(lookId: String, o: HeroOutfitLogic.Option): View {
         val box = column(ctx).apply { tag = "outfit-candidate:${o.c.name}" }
-        box.addView(outfitPicture(o.c.sha256?.takeIf { o.c.status == "ready" }, null) { controller.candidateBytes(o.c.name) })
+        if (o.c.status == "pending") {
+            box.addView(HeroCreatingDots.create(ctx, matchWidth = true))
+        } else {
+            val sha = o.c.sha256?.takeIf { o.c.status == "ready" }
+            box.addView(outfitPicture(sha, null, { controller.candidateBytes(o.c.name) },
+                if (sha != null) ({ showHeroZoom({ controller.candidateBytes(o.c.name) }, o.c.candidate_id ?: ctx.heroStr("hero_outfit_title")) }) else null))
+        }
         box.addView(hint(ctx, HeroOutfitLogic.candidateLine(o.c, str)))
         if (o.noWaist) box.addView(hint(ctx, ctx.heroStr("hero_outfit_no_waist")))
         if (o.canPin) box.addView(button(ctx, "✓ " + ctx.heroStr("hero_img_pin")) { launchAction { controller.pinOutfit(lookId, o.c) } }.apply { isEnabled = !controller.busy })
@@ -782,7 +848,7 @@ class HeroCardDialog(
     }
 
     /** The whole figure 3:4, not cropped to the face; [widthDp] null — the width of the parent. */
-    private fun outfitPicture(sha: String?, widthDp: Int?, load: suspend () -> ByteArray): ImageView =
+    private fun outfitPicture(sha: String?, widthDp: Int?, load: suspend () -> ByteArray, onZoom: (() -> Unit)? = null): ImageView =
         object : androidx.appcompat.widget.AppCompatImageView(ctx) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val w = MeasureSpec.getSize(widthMeasureSpec)
@@ -792,6 +858,7 @@ class HeroCardDialog(
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(ctx.attrColor(com.google.android.material.R.attr.colorSurfaceVariant, this))
             layoutParams = LinearLayout.LayoutParams(widthDp?.let { ctx.dp(it) } ?: ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (onZoom != null) { isClickable = true; setOnClickListener { onZoom() } }
             if (sha == null) return@apply
             outfitPictures.get(sha)?.let { setImageBitmap(it); return@apply }
             scope.launch {
@@ -806,7 +873,13 @@ class HeroCardDialog(
 
     private fun candidateImageRow(lookId: String, c: ImageCandidate, locked: Boolean): View {
         val box = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)); tag = "image-candidate:${c.name}" }
-        box.addView(portraitView(c.sha256?.takeIf { c.status == "ready" }, 64) { controller.candidateBytes(c.name) })
+        if (c.status == "pending") {
+            box.addView(HeroCreatingDots.create(ctx, squareDp = 64))
+        } else {
+            val sha = c.sha256?.takeIf { c.status == "ready" }
+            box.addView(portraitView(sha, 64, { controller.candidateBytes(c.name) },
+                if (sha != null) ({ showHeroZoom({ controller.candidateBytes(c.name) }, c.candidate_id ?: ctx.heroStr("hero_img_candidates_title")) }) else null))
+        }
         val main = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
         main.addView(hint(ctx, listOfNotNull(c.candidate_id, candidateText(c)).joinToString(" · ")))
         if (c.source == "uploaded") main.addView(chip(ctx, ctx.heroStr("hero_img_uploaded")))
@@ -975,7 +1048,9 @@ class HeroCardDialog(
         val portrait = HeroModel.portraitIndex(hero)
         refs.forEachIndexed { i, r ->
             val line = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)) }
-            line.addView(portraitView(HeroCardLogic.shownSha(r, r.state), 64) { controller.imageRefBytes(i) }.muted(r.state == "outdated"))
+            val refSha = HeroCardLogic.shownSha(r, r.state)
+            line.addView(portraitView(refSha, 64, { controller.imageRefBytes(i) },
+                if (refSha != null) ({ showHeroZoom({ controller.imageRefBytes(i) }, ctx.heroStr(if (i == portrait) "hero_img_portrait" else "hero_img_ref")) }) else null).muted(r.state == "outdated"))
             val main = column(ctx).apply { setPadding(ctx.dp(8), 0, 0, 0) }
             val state = if (r.state == null || r.state == "ok") null else ctx.heroStr(HeroModel.imageStateKey(r.state))
             main.addView(hint(ctx, listOfNotNull(r.file?.let(::refFileName), if (i == portrait) ctx.heroStr("hero_img_portrait") else r.kind, state).joinToString(" · ")))
@@ -1000,6 +1075,21 @@ class HeroCardDialog(
             block()
             render()
             maybePoll()
+        }
+    }
+
+    /** Like [launchAction], and tells the host the command_id of a started series (nav pulse). */
+    private fun launchSeries(block: suspend () -> Boolean) {
+        if (controller.busy) return
+        scope.launch {
+            renderVoice()
+            controller.lastSeriesCommandId = null
+            val ok = block()
+            val cid = controller.lastSeriesCommandId
+            controller.lastSeriesCommandId = null
+            render()
+            maybePoll()
+            if (ok && !cid.isNullOrBlank()) onSeriesStarted(cid)
         }
     }
 

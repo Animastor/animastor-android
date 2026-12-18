@@ -402,7 +402,7 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
             "image_path_text_no_worker" -> R.string.image_path_text_no_worker
             else -> R.string.image_path_text
         }
-        b.imageProfilePath.text = getString(R.string.image_path_label, getString(path))
+        b.imageProfilePath.text = getString(path)
         listOf(b.imageModeLabel, b.imageModeSeg, b.imageModeHint).forEach { show(it, true) }
         b.imageModeQuality.isSelected = c.current.mode == ImageProfile.QUALITY
         b.imageModeDraft.isSelected = c.current.mode == ImageProfile.DRAFT

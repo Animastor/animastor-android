@@ -1607,6 +1607,7 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
                     onOpenPlace = { key, field -> openPlace(key, field) },
                     data = { heroCardData() },
                     onNavigate = { chId, scId -> openSceneFromHero(chId, scId) },
+                    onSeriesStarted = { commandId -> viewModel.noteHeroSeriesStarted(commandId) },
                     pickFile = { mime, cb -> pendingPick = cb; pickLauncher.launch(mime) },
                     readUri = { uri -> readPickedFile(uri) },
                     onClosed = { onScreenClosed(screen) },

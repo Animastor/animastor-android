@@ -173,7 +173,7 @@ class ImageProfileTest {
         for ((name, key) in listOf("new_reference" to "reference", "new_passport" to "text_no_worker")) {
             val p = ImageProfile.of(config(name))!!
             for (lang in listOf("ru", "en")) {
-                val line = str(lang, "image_path_label", listOf(str(lang, p.pathReasonKey)))
+                val line = str(lang, p.pathReasonKey)
                 assertEquals(obj("path_lines", key).get(lang).asString, line)
             }
         }

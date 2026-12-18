@@ -603,7 +603,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             p.isTextNoWorker -> R.string.image_path_text_no_worker
             else -> R.string.image_path_text
         }
-        return getString(R.string.image_path_label, getString(reason))
+        return getString(reason)
     }
 
     /** IMAGE_REFERENCES.md §5.4: «По тексту: Светлана — одежда не описана». */
