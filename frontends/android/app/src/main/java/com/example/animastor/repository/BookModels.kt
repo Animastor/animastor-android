@@ -231,6 +231,20 @@ data class PageAudio(
     val text: String? = null
 )
 
+/** Page text layer (VBOOK_FORMAT_V5.md §6.5): how the text is laid over the background. */
+data class TextLayer(
+    val font: String? = null,
+    val weight: String? = null,
+    val italic: Boolean? = null,
+    /** `"auto"` (String) or a share of the page height in [0.02, 0.2] (Double). */
+    val size: Any? = null,
+    val zone: String? = null,
+    val align: String? = null,
+    /** `"auto"` or `#rrggbb` (the server lower-cases it). */
+    val color: String? = null,
+    val effect: String? = null
+)
+
 /** One picture for the whole page duration (+ its own audio, optional). */
 data class BookPage(
     val page_id: String = "",
@@ -247,6 +261,10 @@ data class BookPage(
     val hold_seconds: Double? = null,
     val source_start: Int? = null,
     val source_end: Int? = null,
+    /** The full normalized text layer returned by the server. */
+    val text_layer: TextLayer? = null,
+    /** null — by the image profile of the book language; overlay / model — this page's choice. */
+    val text_rendering: String? = null,
     /** Ready server label («Обложка», «Титул: Глава первая»). */
     val display_label: String? = null
 )

@@ -40,6 +40,7 @@ import com.example.animastor.ui.editor.FullTextNotice
 import com.example.animastor.ui.editor.InspectorPanel
 import com.example.animastor.ui.editor.LazyRedraw
 import com.example.animastor.ui.editor.OpenScreen
+import com.example.animastor.ui.editor.PageTextLayer
 import com.example.animastor.ui.editor.QuickBlock
 import com.example.animastor.ui.editor.SceneLookPatchView
 import com.example.animastor.ui.editor.TargetKind
@@ -2354,7 +2355,32 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             parent.addView(readOnlyCard(ctx, "page_id", item.sceneId))
             return
         }
-        parent.addView(QuickBlock.page(ctx, editor, Targets.page(page.page_id), expanded = inspector != null) { pageCommands(ctx, page, item) })
+        parent.addView(QuickBlock.page(
+            ctx, editor, Targets.page(page.page_id), expanded = inspector != null,
+            page = page,
+            onTextLayerPatch = { fields, ifRev, done -> applyTextLayer(page, fields, ifRev, done) },
+        ) { pageCommands(ctx, page, item) })
+    }
+
+    /**
+     * «Надпись»: an immediate PATCH of one text_layer field, then a fresh book and
+     * image states (the page picture is revalidated by ETag). Autosave, no button.
+     */
+    private fun applyTextLayer(page: BookPage, fields: Map<String, Any?>, ifRev: Int?, done: (String?, Int?) -> Unit) {
+        val bookId = viewModel.bookId.takeIf { it.isNotBlank() }
+        val ctx = context
+        if (bookId == null || ctx == null) { done(getString(R.string.edit_load_failed), null); return }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val res = editor.saver.saveTextLayerNow(bookId, page.page_id, fields, ifRev)
+                loadAndSync()
+                done(null, res.rev ?: ifRev)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                done(ctx.uiText(PageTextLayer.errorText(e)), null)
+            }
+        }
     }
 
     private fun editablePage(item: TapeItem.Page): BookPage? = bookData?.findPage(item.sceneId)?.takeIf { pageEditorAvailable(it) }

@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import com.example.animastor.repository.BookData
+import com.example.animastor.repository.BookPage
 import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
@@ -175,12 +176,17 @@ internal object QuickBlock {
     }
 
     /** [commands] — the actions of the page under its «Ещё»; [expanded] — every field is open and «Ещё» is in the inspector. */
-    fun page(ctx: Context, editor: EditorViewModel, target: String, expanded: Boolean = false, commands: () -> View?): View = column(ctx).apply {
+    fun page(
+        ctx: Context, editor: EditorViewModel, target: String, expanded: Boolean = false,
+        page: BookPage? = null, onTextLayerPatch: PageTextLayerRequest? = null,
+        commands: () -> View?,
+    ): View = column(ctx).apply {
         val off = hint(ctx, ctx.heroStr("quick_audio_off")).apply { setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(10)) }
         val audio = fieldRow(ctx, editor, target, "audioText", multiline = true, expanded = expanded)
         addView(fieldRow(ctx, editor, target, "text", multiline = true, expanded = expanded))
         addView(off); addView(audio)
         addView(fieldRow(ctx, editor, target, "style", expanded = expanded))
+        if (page != null && onTextLayerPatch != null) pageTextLayerPanel(ctx, page, onTextLayerPatch)?.let(::addView)
         fun syncAudio() {
             val silent = editor.store.fieldValue(target, "noAudio") == "1"
             off.isVisible = silent

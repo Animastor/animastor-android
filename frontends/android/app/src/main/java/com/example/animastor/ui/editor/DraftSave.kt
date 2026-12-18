@@ -5,6 +5,7 @@ import com.example.animastor.repository.BookPage
 import com.example.animastor.repository.HeroApiError
 import com.example.animastor.repository.HeroModel
 import com.example.animastor.repository.HeroMutationResult
+import com.example.animastor.repository.PatchPageResponse
 import com.example.animastor.repository.SceneLooks
 import com.example.animastor.repository.findPage
 import com.example.animastor.ui.PageFieldsResult
@@ -44,6 +45,8 @@ interface DraftApi {
     /** [body] — with `if_rev` when there is one to check. → the new rev; null — an older backend. */
     suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>): Int?
     suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage
+    /** The same PATCH with the full answer (the normalised page and its new rev) — the «Надпись» panel. */
+    suspend fun patchPageFull(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): PatchPageResponse
     suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>, ifRev: Int?): Int?
     suspend fun patchHero(bookId: String, heroId: String, fields: Map<String, Any?>, ifRev: String?): HeroMutationResult
 }
@@ -131,6 +134,15 @@ class DraftSaver(
         queued = Queued(job, all)
         job.start()
         return job
+    }
+
+    /** «Надпись»: one page field at once (VBOOK_V5_API.md §3), not through the draft. The server's answer is authoritative. */
+    suspend fun saveTextLayerNow(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): PatchPageResponse {
+        val res = api.patchPageFull(bookId, pageId, fields, ifRev)
+        writes += 1
+        store.learnRev(bookId, Targets.page(pageId), res.rev)
+        onSaved(bookId)
+        return res
     }
 
     /** Save the whole draft with the field being typed into; [only] — one target («Оставить моё» after a refusal). */
