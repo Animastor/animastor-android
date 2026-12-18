@@ -117,7 +117,9 @@ class ResilientReloader(
 
     companion object {
         /** Network-level failures are transient. Everything else (an HTTP
-         *  status, a parse error) means the request reached its destination. */
-        fun isTransient(e: Throwable): Boolean = e is IOException
+         *  status, a parse error) means the request reached its destination.
+         *  [LoginRequiredException] is an IOException but a 401 answer: it is
+         *  never retried (reports/2026-12-18/android-auth-dialog-loop.md). */
+        fun isTransient(e: Throwable): Boolean = e is IOException && e !is LoginRequiredException
     }
 }

@@ -39,6 +39,7 @@ import com.example.animastor.repository.unitIndex
 import com.google.android.material.chip.Chip
 import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import com.example.animastor.network.PollRequests
 import kotlinx.coroutines.launch
@@ -345,6 +346,20 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             }
         }
 
+        // ── Polls paused by 401: «sign in» in the summary line (no new screen) ──
+        lifecycleScope.launch {
+            viewModel.pollsNeedLogin.collect { needLogin ->
+                if (needLogin) {
+                    binding?.assetsSummary?.apply {
+                        text = getString(R.string.gen_login_required)
+                        visibility = View.VISIBLE
+                    }
+                } else {
+                    refreshAssetsSummary()
+                }
+            }
+        }
+
         // ── Reload book data when generation completes (new scenes) ──
         lifecycleScope.launch {
             viewModel.playbackPrepared.collect {
@@ -355,6 +370,11 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         // ── Observe progress (poll /generate/progress every 1.5s) ──
         lifecycleScope.launch {
             while (true) {
+                // 401 is not a network blip: no polling until sign-in (PollLoginPause).
+                if (viewModel.pollsNeedLogin.value) {
+                    viewModel.pollsNeedLogin.first { !it }
+                    continue
+                }
                 refreshProgressUi()
                 // О1: interruptible — SSE generation_complete / v2 progress and
                 // onResume re-poll at once (GenerateViewModel.requestPanelRefresh).
@@ -437,6 +457,8 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
 
     private suspend fun refreshProgressUi() {
         if (binding == null) return
+        // No book open: nothing to poll (GET /book//generate/progress was a 401 for an anonymous caller).
+        if (viewModel.bookId.isBlank()) return
         val labels = TaskLabels(
             // VBook 5 §5: scenes and pages apart, from by_layer[layer].items.
             itemsCountText = { items ->
@@ -472,7 +494,10 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 // generate API v2: GET /generate/progress (ADR §9 aggregate) → panel rows
                 viewModel.repository.getGenerateProgressPanel(viewModel.bookId)
             }
-        }.getOrNull() ?: return
+        }.getOrElse { e ->
+            viewModel.pollLoginPause.onFailure(e) // 401 → the loop pauses, «sign in» is shown
+            return
+        }
         val vbookToShow = if (hasVBook) {
             val updated = viewModel.checkVBookAgentStatus()
             if (updated.stage != VBookStage.IDLE) updated else vbookProg
@@ -1676,8 +1701,11 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             b.assetsSummary.visibility = View.GONE
             return
         }
+        if (viewModel.pollsNeedLogin.value) return // the line says «sign in»
         lifecycleScope.launch {
-            val state = runCatching { viewModel.repository.getAssetsState(bookId) }.getOrNull()
+            val state = runCatching { viewModel.repository.getAssetsState(bookId) }
+                .onFailure { viewModel.pollLoginPause.onFailure(it) }.getOrNull()
+            if (viewModel.pollsNeedLogin.value) return@launch // 401: the line says «sign in»
             if (binding == null || viewModel.bookId != bookId) return@launch
             val text = assetsSummary(
                 state,

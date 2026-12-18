@@ -1174,6 +1174,8 @@
     <string name="gen_assets_scenes">Сцены %1$d: озвучено %2$d, картинки %3$d</string>
     <string name="gen_assets_pages">Страницы %1$d: озвучено %2$d из %3$d, картинки %4$d</string>
     <string name="gen_assets_placeholder">заглушки: %1$d</string>
+    <!-- Опрос Генератора получил 401: пауза до входа (reports/2026-12-18/android-auth-dialog-loop.md). -->
+    <string name="gen_login_required">Войдите, чтобы видеть книгу и ход генерации. Кнопка аккаунта — вверху справа.</string>
     <string name="layer_config_not_registered">Настройки слоёв этой книги нельзя сохранить: книга не зарегистрирована на сервере. Откройте её заново через «Мои книги» или импортируйте файл ещё раз.</string>
 
     <!-- VBook 5 — редактор страницы и обложка (§3) -->

@@ -1214,6 +1214,8 @@
     <string name="gen_assets_scenes">Scenes %1$d: voiced %2$d, pictures %3$d</string>
     <string name="gen_assets_pages">Pages %1$d: voiced %2$d of %3$d, pictures %4$d</string>
     <string name="gen_assets_placeholder">placeholders: %1$d</string>
+    <!-- Generator polls answered 401: paused until sign-in (reports/2026-12-18/android-auth-dialog-loop.md). -->
+    <string name="gen_login_required">Sign in to see the book and generation progress. Account button: top right.</string>
     <string name="layer_config_not_registered">The layer settings of this book cannot be saved: the book is not registered on the server. Reopen it from “My books” or import the file again.</string>
 
     <!-- VBook 5 — page editor and cover (§3) -->

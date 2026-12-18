@@ -37,9 +37,35 @@ object AuthStore {
     val loginPrompt: StateFlow<Int> = _loginPrompt.asStateFlow()
     private var loginPromptHandled = 0
 
+    // «Не сейчас» (reports/2026-12-18/android-auth-dialog-loop.md): the sign-in
+    // form was closed without signing in — automatic prompts stay quiet until
+    // the user does something that needs an account ([noteUserAction]: an
+    // explicit action, a screen change) or signs in. The account button
+    // opens the window regardless.
+    @Volatile private var suppressAutoPrompt = false
+    val autoPromptSuppressed: Boolean get() = suppressAutoPrompt
+
     fun requestLogin() {
         if (_state.value.user != null) return
-        synchronized(this) { _loginPrompt.value = _loginPrompt.value + 1 }
+        synchronized(this) {
+            if (suppressAutoPrompt) return
+            _loginPrompt.value = _loginPrompt.value + 1
+        }
+    }
+
+    /** The sign-in form was closed without signing in: no automatic prompts for now. */
+    fun dismissedWithoutLogin() {
+        if (_state.value.user != null) return
+        suppressAutoPrompt = true
+    }
+
+    /**
+     * An explicit user action that may need an account (generation, import,
+     * export, a new book, the account button) or a screen change: a 401 it
+     * gets opens the sign-in window again.
+     */
+    fun noteUserAction() {
+        suppressAutoPrompt = false
     }
 
     /** Claims the current prompt; true for exactly one caller per bump. */
@@ -73,6 +99,7 @@ object AuthStore {
         try {
             val me = RetrofitClient.api.login(AuthLoginRequest(username, password))
             _state.value = AuthState(true, me.identity ?: "user", me.user, me.workspace)
+            suppressAutoPrompt = false
         } finally {
             _busy.value = false
         }
@@ -83,6 +110,7 @@ object AuthStore {
         try {
             val me = RetrofitClient.api.register(AuthRegisterRequest(username, password, email))
             _state.value = AuthState(true, me.identity ?: "user", me.user, me.workspace)
+            suppressAutoPrompt = false
         } finally {
             _busy.value = false
         }
