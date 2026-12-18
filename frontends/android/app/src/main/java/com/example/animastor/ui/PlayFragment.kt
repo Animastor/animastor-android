@@ -1881,6 +1881,11 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
             if (playbackViewModel.bookId.isBlank() && generateViewModel.bookId.isNotBlank()) {
                 Log.i(TAG, "onHiddenChanged: bookId blank — auto-initializing from GenVM")
                 playbackViewModel.ensureInitialized(generateViewModel.bookId, generateViewModel.buildId)
+            } else if (generateViewModel.bookId.isNotBlank() && playbackViewModel.pendingExternalSeek == null) {
+                // The queue may have changed while the tab was hidden (regenerated
+                // audio → new versioned URL): re-read it, soft refresh only when it
+                // differs (reports/2026-12-19/voice-pin-not-applied.md, web parity).
+                playbackViewModel.refreshQueueIfChanged(generateViewModel.bookId, generateViewModel.buildId)
             }
             if (playbackViewModel.pendingExternalSeek != null) {
                 Log.i(TAG, "onHiddenChanged: external seek pending, executing")

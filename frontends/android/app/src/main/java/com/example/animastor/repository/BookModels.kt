@@ -436,6 +436,17 @@ fun queueRefs(queue: PlaybackQueue?): List<SceneRef> =
         )
     }
 
+/**
+ * What makes two queues play differently: the order and every versioned URL
+ * (web playbackStore.queueSignature parity). The Play tab shown again re-reads
+ * GET /playback-queue and soft-refreshes only when this differs
+ * (reports/2026-12-19/voice-pin-not-applied.md).
+ */
+fun queuePlaysDifferently(old: List<SceneRef>, new: List<SceneRef>): Boolean {
+    fun sig(r: SceneRef) = listOf(r.chapterId, r.sceneId, r.audioUrl, r.storyboardUrl, r.videoUrl, r.imageUrl, r.durationSec, r.preview)
+    return old.map(::sig) != new.map(::sig)
+}
+
 /** Server labels of a position (VBook 5, thin client) — nothing is computed or
  *  translated on the client. A page → its display_label; a scene → the
  *  chapter's display_label (null for a `body` chapter) and the scene's. */
