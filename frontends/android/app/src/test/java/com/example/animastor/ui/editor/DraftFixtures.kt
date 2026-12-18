@@ -10,6 +10,8 @@ import com.example.animastor.repository.HeroMutationResult
 import com.example.animastor.repository.ImageSection
 import com.example.animastor.repository.Location
 import com.example.animastor.repository.PageAudio
+import com.example.animastor.repository.PatchPageResponse
+import com.example.animastor.repository.findPage
 import com.example.animastor.repository.Scene
 import com.example.animastor.repository.SceneUnit
 import com.google.gson.JsonParser
@@ -63,7 +65,15 @@ class FakeDraftApi(var book: BookData = draftBook()) : DraftApi {
     override suspend fun book(bookId: String): BookData { calls += "GET" to bookId; onBook?.invoke(); return book }
     override suspend fun patchMetadata(bookId: String, fields: Map<String, String?>) = patch("metadata", fields)
     override suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>): Int? { patch("scene/$chapterId/$sceneId", body); return newRev(Targets.scene(chapterId, sceneId)) }
-    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage { patch("pages/$pageId", guarded(fields, ifRev)); return SavedPage(newRev(Targets.page(pageId)), dirtyPage) }
+    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage {
+        val res = patchPageFull(bookId, pageId, fields, ifRev)
+        return SavedPage(res.rev, res.dirty_scenes)
+    }
+    override suspend fun patchPageFull(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): PatchPageResponse {
+        patch("pages/$pageId", guarded(fields, ifRev))
+        return PatchPageResponse(saved = true, rev = newRev(Targets.page(pageId)), book_id = bookId, page_id = pageId,
+            page = book.findPage(pageId), dirty_scenes = dirtyPage)
+    }
     override suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>, ifRev: Int?): Int? { patch("locations/$locationId", guarded(fields, ifRev)); return newRev(Targets.location(locationId)) }
     override suspend fun patchHero(bookId: String, heroId: String, fields: Map<String, Any?>, ifRev: String?): HeroMutationResult {
         patch("heroes/$heroId", mapOf("fields" to fields, "if_rev" to ifRev)); return heroResult

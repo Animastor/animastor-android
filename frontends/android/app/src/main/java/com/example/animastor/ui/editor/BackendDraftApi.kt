@@ -4,6 +4,7 @@ import com.example.animastor.repository.BackendApi
 import com.example.animastor.repository.BookData
 import com.example.animastor.repository.HeroMutationResult
 import com.example.animastor.repository.HeroRepository
+import com.example.animastor.repository.PatchPageResponse
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,9 +38,13 @@ class BackendDraftApi(private val api: BackendApi, private val heroes: HeroRepos
     override suspend fun patchScene(bookId: String, chapterId: String, sceneId: String, body: Map<String, Any?>): Int? =
         call { api.patchScene(bookId, chapterId, sceneId, body).rev }
 
-    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage = call {
-        val res = api.patchPage(bookId, pageId, body(guarded(fields, ifRev)))
-        SavedPage(res.rev, res.dirty_scenes)
+    override suspend fun patchPage(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): SavedPage {
+        val res = patchPageFull(bookId, pageId, fields, ifRev)
+        return SavedPage(res.rev, res.dirty_scenes)
+    }
+
+    override suspend fun patchPageFull(bookId: String, pageId: String, fields: Map<String, Any?>, ifRev: Int?): PatchPageResponse = call {
+        api.patchPage(bookId, pageId, body(guarded(fields, ifRev)))
     }
 
     override suspend fun patchLocation(bookId: String, locationId: String, fields: Map<String, String>, ifRev: Int?): Int? =

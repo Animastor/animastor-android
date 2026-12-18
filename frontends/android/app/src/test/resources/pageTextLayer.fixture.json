@@ -1,0 +1,40 @@
+{
+  "_comment": "Page text layer (VBOOK_FORMAT_V5.md §6.5, VBOOK_V5_API.md §3): one page with every text_layer/text_rendering field and the server's reset layer. The SAME file lies in animastor-web (frontends/app/src/features/pages/pageTextLayer.fixture.json) and animastor-android (app/src/test/resources/pageTextLayer.fixture.json): change both.",
+  "page": {
+    "page_id": "pg-70c87496",
+    "rev": 7,
+    "kind": "epigraph",
+    "text": "Не всё то золото, что блестит.\n            Пословица",
+    "audio": {
+      "voice": "narrator",
+      "text": "Не всё то золото, что блестит. Пословица."
+    },
+    "style": "soviet_book_page",
+    "image": {
+      "prompt": "epigraph page background illustration, empty area for title in bottom, no text, no letters"
+    },
+    "hold_seconds": null,
+    "text_layer": {
+      "font": "lora",
+      "weight": "regular",
+      "italic": true,
+      "size": 0.12,
+      "zone": "bottom",
+      "align": "right",
+      "color": "#aabbcc",
+      "effect": "plate"
+    },
+    "text_rendering": "model",
+    "display_label": "Эпиграф: ЧАСТЬ ПЕРВАЯ"
+  },
+  "reset_text_layer": {
+    "font": "cormorant-garamond",
+    "weight": "regular",
+    "italic": true,
+    "size": "auto",
+    "zone": "center",
+    "align": "right",
+    "color": "auto",
+    "effect": "auto"
+  }
+}
