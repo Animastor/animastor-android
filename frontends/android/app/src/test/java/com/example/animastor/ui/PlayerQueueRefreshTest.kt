@@ -30,6 +30,17 @@ class PlayerQueueRefreshTest {
         assertTrue(queuePlaysDifferently(old, regenerated))
     }
 
+    // reports/2026-12-19/apk-0.8.15-and-manual-timings.md: a manual PUT /timings changes
+    // ONLY the storyboard ?v= (@animastor/player 0.5.2 timings token), the audio URL stays.
+    @Test fun `a manual timings edit (only the storyboard version changed) plays differently`() {
+        val old = queueRefs(VBookV5Fixtures.queue())
+        val edited = old.map {
+            if (it.sceneId == "sc-aa8c6366") it.copy(storyboardUrl = "${it.storyboardUrl}.t0123456789ab") else it
+        }
+        assertTrue(edited.first { it.sceneId == "sc-aa8c6366" }.audioUrl == old.first { it.sceneId == "sc-aa8c6366" }.audioUrl)
+        assertTrue(queuePlaysDifferently(old, edited))
+    }
+
     @Test fun `a label change alone does not refresh, a new element or another order does`() {
         val old = queueRefs(VBookV5Fixtures.queue())
         assertFalse(queuePlaysDifferently(old, old.map { it.copy(label = "${it.label} *") }))

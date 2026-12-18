@@ -3,6 +3,18 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.16 (53) — 2026-12-19 — редактор: перетаскивание границ юнитов без перекрытий (ветка `fix/editor-timing-drag`)
+
+- Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов» (ручная правка), `05-frontend/VBOOK_V5_API.md`
+  §4.4, `architecture/ANDROID_WEB_PARITY.md` (web `frontends/app` `timingDrag.ts`). Отчёт —
+  `reports/2026-12-19/apk-0.8.15-and-manual-timings.md`.
+- `TimingDrag.kt` `clampUnitDrag`: юнит ≥ 200 мс (`MIN_UNIT_MS`), маркер не заходит за соседа (не ближе 200 мс к началу
+  предыдущего / концу следующего; последний — до конца аудио). `EditFragment.handleRangeChange` берёт его, маркер
+  останавливается на пределе (`setSelectionRange`).
+- Отказ `PUT /timings` (400 / 409, `@animastor/player` 0.5.2) или сбой → `loadTimelineData()` (раньше ошибка глоталась, на экране
+  оставались несохранённые границы).
+- Тесты: `TimingDragTest` (6), `PlayerQueueRefreshTest` +1 (смена только `?v=` сторибоарда → обновление очереди). Версия 0.8.16 (53).
+
 ## 0.8.15 (52) — 2026-12-19 — плеер: одни границы юнитов для смены модуля, субтитров и «Старт» (ветка `fix/player-unit-boundaries`)
 
 - Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов», `architecture/ANDROID_WEB_PARITY.md`

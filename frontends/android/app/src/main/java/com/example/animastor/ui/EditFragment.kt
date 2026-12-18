@@ -2821,11 +2821,20 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
     // clamp to scene duration) is the server's job — it recalculates
     // authoritatively in PUT /timings on release (see saveTimings), and the
     // returned units overwrite this preview.
-    private fun handleRangeChange(startMs: Long, endMs: Long) {
+    private fun handleRangeChange(rawStartMs: Long, rawEndMs: Long) {
         val td = timingData ?: return
         val pos = SharedPositionManager.current.value
         val updated = td.units.toMutableList()
         if (pos.unitIndex in updated.indices) {
+            // never past a neighbour, never shorter than MIN_UNIT_MS (the server refuses it)
+            val (startMs, endMs) = clampUnitDrag(
+                updated.map { it.start_ms }, updated.map { it.end_ms }, pos.unitIndex, rawStartMs, rawEndMs,
+                if (audioDurationMs > 0) audioDurationMs else updated.last().end_ms,
+            )
+            if (startMs != rawStartMs || endMs != rawEndMs) {
+                // the handle stops at the limit instead of following the finger past it
+                binding?.timelineWaveform?.setSelectionRange(startMs, endMs, updated[pos.unitIndex].unit_id)
+            }
             updated[pos.unitIndex] = updated[pos.unitIndex].copy(start_ms = startMs, end_ms = endMs)
             // The handles are SHARED boundaries: the left handle is also the
             // previous unit's end, the right handle is also the next unit's start.
@@ -2873,6 +2882,10 @@ class EditFragment : Fragment(R.layout.fragment_edit), FrameSheet.Host {
             updateTimelineSelection()
             timelineDirty = false
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            // refused (400 invalid_timings / units_mismatch, 409) or lost: what is on
+            // screen was NOT saved — re-read the server timings (parity: web useTimeline)
+            if (tracks.holds(key)) loadTimelineData()
         }
     }
 
