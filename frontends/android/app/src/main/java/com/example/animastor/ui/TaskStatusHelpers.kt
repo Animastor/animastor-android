@@ -205,6 +205,9 @@ object TaskStatusHelpers {
          *  pinned reference) or `auto_exhausted` (two automatic series today) — our own
          *  text by code, never the English server message. */
         data class VoiceRequired(val autoExhausted: Boolean, val characterIds: List<String>) : StartError()
+        /** IMAGE_REFERENCES.md §5.2: 409 `image_reference_required` (a broken pinned reference) or
+         *  `image_reference_auto_exhausted` (two failed series today) — a person acts in the hero card. */
+        data class ImageRefRequired(val autoExhausted: Boolean, val characterIds: List<String>) : StartError()
         data class Other(val message: String) : StartError()
     }
 
@@ -225,11 +228,14 @@ object TaskStatusHelpers {
             ?: obj?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
         if (httpCode == 422 && code == "book_has_no_text") return StartError.BookHasNoText
         val codeField = obj?.get("code")?.takeIf { it.isJsonPrimitive }?.asString
+        val ids = obj?.get("character_ids")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
+            .orEmpty()
         if (httpCode == 409 && (codeField == "voice_reference_required" || codeField == "auto_exhausted")) {
-            val ids = obj?.get("character_ids")?.takeIf { it.isJsonArray }?.asJsonArray
-                ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
-                .orEmpty()
             return StartError.VoiceRequired(codeField == "auto_exhausted", ids)
+        }
+        if (httpCode == 409 && (codeField == "image_reference_required" || codeField == "image_reference_auto_exhausted")) {
+            return StartError.ImageRefRequired(codeField == "image_reference_auto_exhausted", ids)
         }
         if (httpCode == 409 && codeField == "layer_disabled") {
             val listed = obj?.get("disabled_layers")

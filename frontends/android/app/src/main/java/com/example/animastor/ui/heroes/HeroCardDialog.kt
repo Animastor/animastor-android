@@ -103,6 +103,9 @@ class HeroCardDialog(
     /** The look whose portrait / candidates are shown (IMAGE_REFERENCES.md, stage 4). */
     private var selectedLook = HeroModel.BASE_LOOK
     private val imageBox = column(ctx)
+    /** «Проверьте приметы» and «Одежда» (HERO_CARD.md §6 «Реф облика A»). */
+    private val marksBox = column(ctx)
+    private val outfitBox = column(ctx)
     private var stripScroll = 0
     private val refTexts = mutableMapOf<String, String>()
     private var uploadText = ""
@@ -143,6 +146,7 @@ class HeroCardDialog(
         scope.launch {
             controller.loadCandidates(); controller.loadAffected(); controller.loadImageCandidates(selectedLook)
             renderVoice(); renderImages(); renderMessages(); maybePoll()
+            controller.loadOutfit(selectedLook); renderOutfit()
         }
     }
 
@@ -161,6 +165,7 @@ class HeroCardDialog(
         if (revChanged) scope.launch {
             controller.loadCandidates(); controller.loadAffected(); controller.loadImageCandidates(selectedLook)
             renderVoice(); renderImages(); maybePoll()
+            controller.loadOutfit(selectedLook); renderOutfit()
         }
     }
 
@@ -433,13 +438,18 @@ class HeroCardDialog(
     private fun maybePollImages() {
         if (imagePollJob?.isActive == true) return
         imagePollJob = scope.launch {
-            while (isActive && dialog.isShowing && controller.imageCandidates?.pending == true && controller.imageLook == selectedLook) {
+            while (isActive && dialog.isShowing && (portraitPending() || outfitPending())) {
                 delay(HeroCardLogic.CANDIDATES_POLL_MS)
-                controller.loadImageCandidates(selectedLook)
-                renderImages()
+                val portrait = portraitPending()
+                if (portrait) { controller.loadImageCandidates(selectedLook); renderImages() }
+                // A finished portrait changes what «Одежда» may do: re-read it together.
+                if (portrait || outfitPending()) { controller.loadOutfit(selectedLook); renderOutfit() }
             }
         }
     }
+
+    private fun portraitPending() = controller.imageLook == selectedLook && controller.imageCandidates?.pending == true
+    private fun outfitPending() = controller.outfitLook == selectedLook && controller.outfitPending
 
     private fun stopPolling() { pollJob?.cancel(); pollJob = null; imagePollJob?.cancel(); imagePollJob = null }
 
@@ -469,7 +479,7 @@ class HeroCardDialog(
         // The selected look was deleted → back to the base.
         if (selectedLook != HeroModel.BASE_LOOK && hero.looks?.none { it.id == selectedLook } != false) {
             selectedLook = HeroModel.BASE_LOOK
-            scope.launch { controller.loadImageCandidates(HeroModel.BASE_LOOK); renderImages() }
+            scope.launch { controller.loadImageCandidates(HeroModel.BASE_LOOK); renderImages(); controller.loadOutfit(HeroModel.BASE_LOOK); renderOutfit() }
         }
         val selected = if (selectedLook == HeroModel.BASE_LOOK) null else (hero.looks ?: emptyList()).firstOrNull { it.id == selectedLook }
         if (selected != null) {
@@ -498,8 +508,16 @@ class HeroCardDialog(
         } else {
             body.addView(hint(ctx, ctx.heroStr("look_base_meta") + " · " + ctx.heroStr("look_places_base")))
         }
-        body.addView(imageBox.also { (it.parent as? ViewGroup)?.removeView(it) })
-        renderImages()
+        listOf(marksBox, imageBox, outfitBox).forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        body.addView(marksBox)
+        if (ctx.resources.configuration.screenWidthDp >= WIDE_DP) {
+            // «Одежда» stands next to the portrait; on a phone — under it.
+            body.addView(row(ctx).apply {
+                gravity = android.view.Gravity.TOP
+                listOf(imageBox, outfitBox).forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also { p -> p.marginEnd = ctx.dp(8) }) }
+            })
+        } else listOf(imageBox, outfitBox).forEach { body.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        renderImages(); renderOutfit()
         return sec
     }
 
@@ -507,7 +525,7 @@ class HeroCardDialog(
         selectedLook = lookId
         render()
         // A READ: the candidates of this look.
-        scope.launch { controller.loadImageCandidates(lookId); renderImages(); renderMessages() }
+        scope.launch { controller.loadImageCandidates(lookId); renderImages(); renderMessages(); controller.loadOutfit(lookId); renderOutfit() }
     }
 
     /** A square portrait frame; [load] is a READ, failures leave the placeholder; [sha] null — nothing to load. */
@@ -589,13 +607,15 @@ class HeroCardDialog(
         val ref = data.reference
         val state = data.reference_state
         val broken = state == "missing" || state == "mismatch"
-        // reference_locked (409) is only for a portrait in state ok: an outdated one may be replaced at once.
-        val locked = ref != null && state == "ok"
+        // reference_locked (409) is only for a usable portrait pinned by a person: an outdated one and
+        // one pinned by code (origin auto) may be replaced at once.
+        val locked = HeroModel.imageReferenceLocked(data)
         // Р10: a look with the base appearance uses the base portrait — the server refuses its own series (409).
         val readOnly = locked || asBase
         // «Снять» / «Создать заново» act on the look's OWN portrait, never on the base one it borrows.
         val ownRef = !asBase || HeroModel.portraitRef(hero, lookId) != null
         val pinned = data.candidates?.firstOrNull { it.pinned == true }
+        if (ref != null && data.reference_origin == "auto") head.addView(chip(ctx, ctx.heroStr("hero_ref_auto")))
         if (pinned?.verification_override == true) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")))
         ref?.let {
             val rowRef = row(ctx)
@@ -627,7 +647,7 @@ class HeroCardDialog(
 
         if (!readOnly) {
             val actions = row(ctx)
-            actions.addView(button(ctx, "✨ " + ctx.heroStr(if (ref != null && state == "outdated") "hero_stale_regenerate" else "hero_img_create")) {
+            actions.addView(button(ctx, "✨ " + ctx.heroStr(if (ref != null && !broken) "hero_stale_regenerate" else "hero_img_create")) {
                 val action = HeroCardLogic.clickAction(HeroCardLogic.SOURCE_IMAGE_DESIGN)
                 launchAction { controller.createPortraits(lookId, action) }
             }.apply { isEnabled = !controller.busy && data.pending != true; tag = "hero-img-create" })
@@ -638,16 +658,151 @@ class HeroCardDialog(
                 }
             }.apply { isEnabled = !controller.busy && data.pending != true })
             imageBox.addView(actions)
+            // The day limit is spent: reset the count (a broken portrait has this button above).
+            if (HeroModel.seriesExhausted(data) && !broken) {
+                imageBox.addView(button(ctx, ctx.heroStr("hero_img_recreate")) { launchAction { controller.resetPortrait(lookId) } }
+                    .apply { isEnabled = !controller.busy && data.pending != true; tag = "hero-img-reset" })
+            }
         }
         data.series?.let { imageBox.addView(hint(ctx, ctx.heroStr("hero_img_series", it.in_window ?: 0, it.per_day ?: 2))) }
     }
 
-    /** The verdict in words: «не прошёл: лицо слишком мелкое» (no machine codes). */
-    private fun candidateText(c: ImageCandidate): String {
-        val line = HeroModel.imageCandidateLine(c.status, c.verdict, c.problems, c.error, c.warnings)
-        val words = line.detail.mapNotNull { HeroModel.imageProblemKey(it) }.joinToString("; ") { ctx.heroStr(it) }
-        return ctx.heroStr(line.key) + if (words.isEmpty()) "" else ": $words"
+    private val str: (String, List<Any>) -> String = { key, args -> ctx.heroStr(key, *args.toTypedArray()) }
+
+    private fun candidateText(c: ImageCandidate): String = HeroCardLogic.imageCandidateText(c, str)
+
+    // ── «Одежда» — the look reference A ──────────────────────────────────
+
+    private fun renderOutfit() {
+        marksBox.removeAllViews()
+        outfitBox.removeAllViews()
+        val lookId = selectedLook
+        if (controller.outfitLook != lookId) return
+        // «Проверьте приметы» (Р25): the model mixes up the sides — a person compares.
+        HeroModel.marksText(controller.lookRefs)?.let { m ->
+            val text = listOfNotNull(
+                ctx.heroStr("hero_marks_title"), ctx.heroStr("hero_marks_text", m.all),
+                if (m.unclear.isNotEmpty()) ctx.heroStr("hero_marks_unclear", m.unclear) else null,
+            ).joinToString("\n")
+            marksBox.addView(banner(ctx, text, "warn").apply { tag = "hero-marks" })
+        }
+        val data = controller.lookRefs?.outfit
+        if (data == null) {
+            controller.outfitError?.let { outfitBox.addView(banner(ctx, ctx.uiText(it), "error")) }
+            return // a server without the route: no block
+        }
+        val b = HeroOutfitLogic.block(data, controller.busy)
+        val head = row(ctx).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(2)) }
+        head.addView(label(ctx, ctx.heroStr("hero_outfit_title"), 14f, bold = true).apply { setPadding(0, 0, ctx.dp(8), 0) })
+        head.addView(chip(ctx, ctx.heroStr(b.stateKey), on = b.hasRef && !b.broken && !b.stale))
+        if (b.auto) head.addView(chip(ctx, ctx.heroStr("hero_ref_auto")))
+        if (b.pinned?.verification_override == true) head.addView(chip(ctx, ctx.heroStr("hero_ref_override_done")))
+        outfitBox.addView(head)
+        outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_intro")))
+        controller.outfitError?.let { outfitBox.addView(banner(ctx, ctx.uiText(it), "error")) }
+        b.episodicKey?.let { outfitBox.addView(hint(ctx, ctx.heroStr(it))); return }
+
+        if (b.clothesEmpty) outfitBox.addView(banner(ctx, ctx.heroStr("hero_outfit_clothes_empty"), "warn").apply { tag = "outfit-clothes-empty" })
+        else b.clothes?.let { outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_clothes", it))) }
+
+        data.reference?.let { ref ->
+            if (!b.broken) outfitBox.addView(outfitPicture(ref.sha256, 144) { controller.outfitBytes(lookId) }.muted(b.stale).apply { contentDescription = ctx.heroStr("hero_outfit_title") })
+            b.pinned?.let { outfitBox.addView(label(ctx, HeroOutfitLogic.candidateLine(it, str), 13f)) }
+            outfitBox.addView(hint(ctx, listOfNotNull(ref.model, ref.file?.let(::refFileName)).joinToString(" · ")))
+            b.hintKey?.let { outfitBox.addView(banner(ctx, ctx.heroStr(it), "warn")) }
+            if (b.autoReview) outfitBox.addView(banner(ctx, ctx.heroStr("hero_outfit_auto_review"), "warn"))
+            outfitBox.addView(textButton(ctx, ctx.heroStr("hero_img_unpin"), danger = true) { launchAction { controller.unpinOutfit(lookId) } }.apply { isEnabled = !controller.busy })
+        }
+
+        // Replacing the picture starts nothing: the number and an ordinary images command.
+        controller.outfitAffected?.takeIf { !controller.outfitStarted }?.let { a ->
+            outfitBox.addView(label(ctx, ctx.heroStr("hero_img_affected", a.frames), 13f, bold = true).apply { tag = "outfit-affected" })
+            if ((a.video_scenes ?: 0) > 0) outfitBox.addView(hint(ctx, ctx.heroStr("hero_img_affected_video", a.video_scenes ?: 0)))
+            outfitBox.addView(button(ctx, ctx.heroStr("hero_img_affected_go")) {
+                val action = HeroCardLogic.clickAction(HeroOutfitLogic.SOURCE_REGENERATE)
+                launchAction { controller.generateOutfitAffected(action) }
+            }.apply { isEnabled = !controller.busy; tag = "outfit-affected-go" })
+        }
+        if (controller.outfitStarted) outfitBox.addView(hint(ctx, ctx.heroStr("hero_img_affected_started")))
+
+        b.options.chunked(2).forEach { pair ->
+            val line = row(ctx).apply { gravity = android.view.Gravity.TOP; setPadding(0, ctx.dp(4), 0, ctx.dp(4)) }
+            pair.forEach { line.addView(outfitOption(lookId, it), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also { p -> p.marginEnd = ctx.dp(8) }) }
+            if (pair.size == 1) line.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            outfitBox.addView(line)
+        }
+        if (b.empty) outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_empty")))
+        if (b.pending) outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_pending")))
+        if (b.locked) outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_locked_hint")))
+        if (b.needPortrait) outfitBox.addView(hint(ctx, ctx.heroStr("hero_outfit_need_portrait")))
+
+        // The only series command of the block — fired by this click (or by the click of the dialog below).
+        b.createKey?.let { key ->
+            outfitBox.addView(button(ctx, "✨ " + ctx.heroStr(key)) { if (b.clothesEmpty) confirmNoClothes(lookId) else createOutfit(lookId) }
+                .apply { isEnabled = b.createEnabled; tag = "outfit-create" })
+        }
+        if (b.showRecreate) outfitBox.addView(button(ctx, ctx.heroStr("hero_img_recreate")) { launchAction { controller.resetOutfit(lookId) } }
+            .apply { isEnabled = !controller.busy && !b.pending; tag = "outfit-recreate" })
+        if (controller.outfitReset) outfitBox.addView(hint(ctx, ctx.heroStr("hero_img_reset_done")))
+        data.series?.let { outfitBox.addView(hint(ctx, ctx.heroStr("hero_img_series", it.in_window ?: 0, it.per_day ?: 2))) }
+        if (outfitPending()) maybePollImages()
     }
+
+    private fun createOutfit(lookId: String) {
+        val action = HeroCardLogic.clickAction(HeroOutfitLogic.SOURCE_DESIGN)
+        launchAction { controller.createOutfit(lookId, action) }
+    }
+
+    /** clothes_empty: the clothes will be random — asked before the series, not after. */
+    private fun confirmNoClothes(lookId: String) {
+        AlertDialog.Builder(ctx)
+            .setTitle(ctx.heroStr("hero_outfit_clothes_confirm_title"))
+            .setMessage(ctx.heroStr("hero_outfit_clothes_confirm"))
+            .setNegativeButton(ctx.heroStr("hero_cancel"), null)
+            .setPositiveButton(ctx.heroStr("hero_outfit_clothes_confirm_go")) { _, _ -> createOutfit(lookId) }
+            .show()
+    }
+
+    private fun outfitOption(lookId: String, o: HeroOutfitLogic.Option): View {
+        val box = column(ctx).apply { tag = "outfit-candidate:${o.c.name}" }
+        box.addView(outfitPicture(o.c.sha256?.takeIf { o.c.status == "ready" }, null) { controller.candidateBytes(o.c.name) })
+        box.addView(hint(ctx, HeroOutfitLogic.candidateLine(o.c, str)))
+        if (o.noWaist) box.addView(hint(ctx, ctx.heroStr("hero_outfit_no_waist")))
+        if (o.canPin) box.addView(button(ctx, "✓ " + ctx.heroStr("hero_img_pin")) { launchAction { controller.pinOutfit(lookId, o.c) } }.apply { isEnabled = !controller.busy })
+        if (o.canOverride) box.addView(button(ctx, ctx.heroStr("hero_ref_override")) {
+            AlertDialog.Builder(ctx)
+                .setTitle(ctx.heroStr("hero_outfit_override_title"))
+                .setMessage(ctx.heroStr("hero_outfit_override_confirm"))
+                .setNegativeButton(ctx.heroStr("hero_cancel"), null)
+                .setPositiveButton(ctx.heroStr("hero_ref_override")) { _, _ -> launchAction { controller.pinOutfit(lookId, o.c, override = true) } }
+                .show()
+        }.apply { isEnabled = !controller.busy })
+        if (o.canDelete) box.addView(textButton(ctx, ctx.heroStr("hero_img_delete_candidate"), danger = true) { launchAction { controller.deleteOutfit(lookId, o.c) } }.apply { isEnabled = !controller.busy })
+        return box
+    }
+
+    /** The whole figure 3:4, not cropped to the face; [widthDp] null — the width of the parent. */
+    private fun outfitPicture(sha: String?, widthDp: Int?, load: suspend () -> ByteArray): ImageView =
+        object : androidx.appcompat.widget.AppCompatImageView(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = MeasureSpec.getSize(widthMeasureSpec)
+                setMeasuredDimension(w, w * 4 / 3)
+            }
+        }.apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(ctx.attrColor(com.google.android.material.R.attr.colorSurfaceVariant, this))
+            layoutParams = LinearLayout.LayoutParams(widthDp?.let { ctx.dp(it) } ?: ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (sha == null) return@apply
+            outfitPictures.get(sha)?.let { setImageBitmap(it); return@apply }
+            scope.launch {
+                try {
+                    val bytes = load()
+                    val bmp = withContext(Dispatchers.Default) { outfitPicture(ctx, bytes) }
+                    outfitPictures.put(sha, bmp)
+                    setImageBitmap(bmp)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { /* the placeholder stays */ }
+            }
+        }
 
     private fun candidateImageRow(lookId: String, c: ImageCandidate, locked: Boolean): View {
         val box = row(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(4)); tag = "image-candidate:${c.name}" }
@@ -863,5 +1018,10 @@ class HeroCardDialog(
             .setNegativeButton(ctx.heroStr("hero_cancel"), null)
             .setPositiveButton(ctx.heroStr("entity_delete")) { _, _ -> onYes() }
             .show()
+    }
+
+    private companion object {
+        /** From this width «Одежда» stands next to the portrait. */
+        const val WIDE_DP = 840
     }
 }

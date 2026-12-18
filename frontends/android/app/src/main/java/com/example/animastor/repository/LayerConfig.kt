@@ -19,7 +19,11 @@ data class LayerConfigResponse(
     // omit them; the UI falls back to defaults (sequential, 3) matching
     // the backend layer-config DEFAULTS.
     val analysis_mode: String? = null,
-    val analysis_parallelism: Int? = null
+    val analysis_parallelism: Int? = null,
+    /** IMAGE_REFERENCES.md §2: passport | reference; absent on a server before stage 2. */
+    val image_profile: String? = null,
+    /** quality | draft — of the profile `reference`. */
+    val image_reference_mode: String? = null
 )
 
 data class LayerConfigUpdate(
@@ -34,7 +38,9 @@ data class LayerConfigUpdate(
     // Partial PUT contract: null fields are omitted by Gson so the backend
     // preserves the stored value (web LayerConfigUpdate parity).
     val analysis_mode: String? = null,
-    val analysis_parallelism: Int? = null
+    val analysis_parallelism: Int? = null,
+    val image_profile: String? = null,
+    val image_reference_mode: String? = null
 )
 
 /**

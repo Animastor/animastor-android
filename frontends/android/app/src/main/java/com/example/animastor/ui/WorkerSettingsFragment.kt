@@ -13,6 +13,7 @@ import com.example.animastor.repository.AuthStore
 import com.example.animastor.repository.LayerConfigUpdate
 import com.example.animastor.repository.UpdateProfileRequest
 import com.example.animastor.repository.WorkerCounts
+import com.example.animastor.ui.heroes.uiText
 import kotlinx.coroutines.launch
 
 /**
@@ -181,6 +182,8 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
     private fun rebuildContent(workerType: String) {
         val b = binding ?: return
         val session = ++loadSession
+        b.imageProfileCard.visibility = View.GONE // shown when layer-config says the server has the setting
+        b.profileGlobalOff.visibility = View.GONE
 
         // ── Profile label ──
         b.profileLabel.text = when (workerType) {
@@ -248,6 +251,7 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
                 if (bookId.isNotBlank()) {
                     val cfg = viewModel.repository.getLayerConfig(bookId)
                     if (session != loadSession) return@launch
+                    if (workerType == "image") ImageProfile.of(cfg)?.let { bindImageProfile(ImageProfileController(viewModel.repository, bookId, it)) }
                     val loaded = when (workerType) {
                         "audio" -> cfg.audio_timeout_minutes ?: defaultTimeout
                         "image" -> cfg.image_timeout_minutes ?: defaultTimeout
@@ -374,6 +378,73 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
                 .add(R.id.nav_host_container, fragment, "WorkflowTypeListFragment")
                 .addToBackStack(null)
                 .commit()
+        }
+    }
+
+    // ── «Картинки этой книги» (IMAGE_REFERENCES.md §2.3; web ImageProfileCard) ──
+
+    private fun bindImageProfile(c: ImageProfileController) {
+        val b = binding ?: return
+        fun pick(next: ImageProfile) { if (next != c.current && !c.saving && c.ask == null) confirmImageProfile(c, next) }
+        b.imageProfilePassport.setOnClickListener { pick(c.current.copy(profile = ImageProfile.PASSPORT)) }
+        b.imageProfileReference.setOnClickListener { pick(c.current.copy(profile = ImageProfile.REFERENCE)) }
+        b.imageModeQuality.setOnClickListener { pick(c.current.copy(mode = ImageProfile.QUALITY)) }
+        b.imageModeDraft.setOnClickListener { pick(c.current.copy(mode = ImageProfile.DRAFT)) }
+        b.imageProfileOpenGenerator.setOnClickListener { (activity as? MainActivity)?.let { a -> a.leaveOverlaysAnd { a.switchToGenerateTab() } } }
+        renderImageProfile(c)
+    }
+
+    private fun renderImageProfile(c: ImageProfileController) {
+        val b = binding ?: return
+        fun show(v: View, on: Boolean) { v.visibility = if (on) View.VISIBLE else View.GONE }
+        val reference = c.current.isReference
+        show(b.imageProfileCard, true)
+        b.imageProfilePassport.isSelected = !reference
+        b.imageProfileReference.isSelected = reference
+        b.imageProfileHint.setText(if (reference) R.string.image_profile_reference_hint else R.string.image_profile_passport_hint)
+        listOf(b.imageModeLabel, b.imageModeSeg, b.imageModeHint).forEach { show(it, reference) }
+        b.imageModeQuality.isSelected = c.current.mode == ImageProfile.QUALITY
+        b.imageModeDraft.isSelected = c.current.mode == ImageProfile.DRAFT
+        val saved = c.saved
+        show(b.imageProfileSaved, saved != null)
+        show(b.imageProfileOpenGenerator, (saved ?: 0) > 0)
+        if (saved != null) b.imageProfileSaved.text = if (saved > 0) getString(R.string.image_profile_saved_stale, saved.toString()) else getString(R.string.image_profile_saved)
+        show(b.profileGlobalOff, reference)
+    }
+
+    /** The count first, then «Сменить»: without the count nothing can be saved. */
+    private fun confirmImageProfile(c: ImageProfileController, next: ImageProfile) {
+        val ctx = context ?: return
+        val session = loadSession
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle(R.string.image_profile_confirm_title)
+            .setMessage(R.string.image_profile_counting)
+            .setNegativeButton(R.string.hero_cancel, null)
+            .setPositiveButton(R.string.image_profile_apply, null)
+            .create()
+        fun show() {
+            if (c.ask == null) { dialog.dismiss(); return }
+            dialog.setMessage(c.dialogLines().joinToString("\n") { ctx.uiText(it) })
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.isEnabled = c.canApply
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.isEnabled = !c.saving
+            dialog.setCancelable(!c.saving)
+        }
+        dialog.setOnDismissListener { c.cancel() }
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val job = launch { c.apply() }
+                show()
+                job.join()
+                show()
+                if (session == loadSession) renderImageProfile(c)
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val job = launch { c.pick(next) }
+            show()
+            job.join()
+            show()
         }
     }
 

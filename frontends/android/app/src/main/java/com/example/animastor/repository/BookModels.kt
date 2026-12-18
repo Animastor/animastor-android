@@ -732,6 +732,10 @@ data class ProgressTask(
     val voices_preparing: List<String>? = null,
     /** AUTO_VOICE_REFERENCE.md: scenes skipped because their voice could not be made. */
     val voice_skipped: Int = 0,
+    /** IMAGE_REFERENCES.md §5: heroes whose references the image command prepares. */
+    val image_refs_preparing: String? = null,
+    /** Scenes skipped for want of a hero reference. */
+    val image_ref_skipped: Int = 0,
     val task_id: String? = null,
     val type: String = "",
     val scope: String = "whole_book",

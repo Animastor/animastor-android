@@ -593,6 +593,9 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             parts.add(getString(R.string.gen_voices_preparing, names))
         }
         if (taskRow.voiceSkipped > 0) parts.add(getString(R.string.gen_voice_skipped, taskRow.voiceSkipped))
+        // IMAGE_REFERENCES.md §5: the images row — «Готовим референсы: Юра, Анна»
+        taskRow.imageRefsPreparing?.let { parts.add(getString(R.string.gen_image_refs_preparing, it)) }
+        if (taskRow.imageRefSkipped > 0) parts.add(getString(R.string.gen_image_ref_skipped, taskRow.imageRefSkipped.toString()))
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
@@ -1202,6 +1205,10 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 val who = result.characterIds.joinToString(", ") { if (it == "narrator") getString(R.string.voice_narrator_lc) else it }
                 val res = if (result.autoExhausted) R.string.voice_auto_exhausted else R.string.voice_ref_required
                 Toast.makeText(ctx, getString(res, who), Toast.LENGTH_LONG).show()
+            }
+            is GenerateViewModel.GenerationResult.ImageRefRequired -> {
+                val res = if (result.autoExhausted) R.string.image_ref_exhausted else R.string.image_ref_required
+                Toast.makeText(ctx, getString(res, result.characterIds.joinToString(", ")), Toast.LENGTH_LONG).show()
             }
         }
     }

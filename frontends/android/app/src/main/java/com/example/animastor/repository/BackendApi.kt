@@ -301,6 +301,14 @@ interface BackendApi {
         @Path("bookId") bookId: String
     ): LayerConfigResponse
 
+    /** How many ready images and videos go out of date with this image profile (a READ). */
+    @GET("/api/v1/book/{bookId}/image-profile/affected")
+    suspend fun imageProfileAffected(
+        @Path("bookId") bookId: String,
+        @Query("image_profile") profile: String,
+        @Query("image_reference_mode") mode: String
+    ): ImagesAffected
+
     @PUT("/api/v1/book/{bookId}/layer-config")
     suspend fun putLayerConfig(
         @Path("bookId") bookId: String,

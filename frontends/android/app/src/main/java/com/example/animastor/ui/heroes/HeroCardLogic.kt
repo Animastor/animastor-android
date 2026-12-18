@@ -14,6 +14,7 @@ import com.example.animastor.repository.RuleWhen
 import com.example.animastor.repository.VoiceCandidate
 import com.example.animastor.repository.VoiceAffected
 import com.example.animastor.ui.GeneratorCommands
+import com.example.animastor.ui.TaskStatusHelpers
 
 // ======================================================
 // Hero card — logic without views (HERO_CARD.md §3–§7, §10)
@@ -28,7 +29,11 @@ import com.example.animastor.ui.GeneratorCommands
 sealed class UiText {
     data class Key(val name: String, val args: List<Any> = emptyList()) : UiText()
     data class Raw(val text: String) : UiText()
+    data class Joined(val parts: List<UiText>, val separator: String = ", ") : UiText()
 }
+
+/** What the failed action was about: the server uses the same codes for all three references of a hero. */
+enum class RefAbout { PORTRAIT, OUTFIT, VOICE }
 
 object HeroCardLogic {
     /** The candidate list is re-read this often while a command runs (HERO_CARD.md §6). */
@@ -70,10 +75,45 @@ object HeroCardLogic {
         return code == "book_without_build" || code == "book_not_v2" || code == "orch_v2_disabled"
     }
 
+    /** 409 codes whose text depends on the reference (HERO_CARD.md §6); null — the common text of [errorText]. */
+    private fun refCodeKey(code: String?, about: RefAbout): String? = when (code) {
+        "image_reference_portrait_required" -> "hero_err_outfit_portrait_required"
+        "candidate_without_waist" -> "hero_err_outfit_without_waist"
+        "reference_locked" -> when (about) { RefAbout.OUTFIT -> "hero_err_outfit_locked"; RefAbout.VOICE -> "hero_err_voice_locked"; else -> null }
+        "candidate_not_verified" -> when (about) { RefAbout.OUTFIT -> "hero_err_outfit_not_verified"; RefAbout.VOICE -> "hero_err_voice_not_verified"; else -> null }
+        "image_reference_pending" -> if (about == RefAbout.OUTFIT) "hero_err_outfit_pending" else null
+        "candidate_locked" -> if (about == RefAbout.VOICE) "hero_err_voice_candidate_locked" else null
+        "candidate_not_overridable" -> if (about == RefAbout.VOICE) "hero_err_voice_not_overridable" else null
+        else -> null
+    }
+
+    /** A POST /generate of the card the server refused before any work — the texts of the Generator (web startRefusal.ts). */
+    private fun startRefusal(e: HeroApiError): UiText? {
+        fun ids(list: List<String>) = UiText.Joined(list.map { if (it == "narrator") UiText.Key("voice_narrator_lc") else UiText.Raw(it) })
+        return when (val err = TaskStatusHelpers.classifyStartError(e.status, e.body?.toString(), e.message.orEmpty(), listOf("image"))) {
+            is TaskStatusHelpers.StartError.LayerDisabled -> UiText.Key("generate_layer_disabled", listOf(UiText.Joined(err.workerTypes.map {
+                UiText.Key(when (it) { "audio" -> "progress_label_audio"; "video" -> "progress_label_video"; else -> "progress_label_image" })
+            }, "», «")))
+            is TaskStatusHelpers.StartError.BookHasNoText -> UiText.Key("generate_book_has_no_text")
+            is TaskStatusHelpers.StartError.VoiceRequired -> UiText.Key(if (err.autoExhausted) "voice_auto_exhausted" else "voice_ref_required", listOf(ids(err.characterIds)))
+            is TaskStatusHelpers.StartError.ImageRefRequired -> UiText.Key(if (err.autoExhausted) "image_ref_exhausted" else "image_ref_required", listOf(ids(err.characterIds)))
+            is TaskStatusHelpers.StartError.Other -> null
+        }
+    }
+
+    /** The verdict in words: «не прошёл: лицо слишком мелкое» (no machine codes). */
+    fun imageCandidateText(c: com.example.animastor.repository.ImageCandidate, str: (String, List<Any>) -> String): String {
+        val line = HeroModel.imageCandidateLine(c.status, c.verdict, c.problems, c.error, c.warnings)
+        val words = line.detail.mapNotNull { HeroModel.imageProblemKey(it) }.joinToString("; ") { str(it, emptyList()) }
+        return str(line.key, emptyList()) + if (words.isEmpty()) "" else ": $words"
+    }
+
     /** VBook 4 errors are {error: <code>, message}: the message is shown, the code picks a clearer text. */
-    fun errorText(e: Throwable): UiText {
+    fun errorText(e: Throwable, about: RefAbout = RefAbout.PORTRAIT): UiText {
         if (e is HeroApiError) {
             val code = e.error ?: e.code
+            if (e.status == 409) refCodeKey(code, about)?.let { return UiText.Key(it) }
+            startRefusal(e)?.let { return it }
             if (e.status == 409 && code == "rev_conflict") return UiText.Key("hero_rev_conflict")
             if (e.status == 400 && code == "invalid_character" && (e.message ?: "").contains("look", ignoreCase = true)) {
                 return UiText.Key("hero_err_passport_has_looks")
@@ -331,12 +371,12 @@ class HeroCardController(
             listBroken = res.reference_broken == true
             unavailable = false
         } catch (e: Exception) {
-            if (HeroCardLogic.isUnavailable(e)) { unavailable = true; candidates = emptyList() } else error = HeroCardLogic.errorText(e)
+            if (HeroCardLogic.isUnavailable(e)) { unavailable = true; candidates = emptyList() } else error = HeroCardLogic.errorText(e, RefAbout.VOICE)
         }
     }
 
     /** Run an immediate action, then re-read the book. */
-    suspend fun act(fn: suspend () -> Any?): Boolean {
+    suspend fun act(about: RefAbout = RefAbout.PORTRAIT, fn: suspend () -> Any?): Boolean {
         busy = true; error = null; notice = null
         return try {
             val r = fn()
@@ -344,7 +384,7 @@ class HeroCardController(
             onChanged()
             true
         } catch (e: Exception) {
-            error = HeroCardLogic.errorText(e)
+            error = HeroCardLogic.errorText(e, about)
             false
         } finally {
             busy = false
@@ -357,19 +397,19 @@ class HeroCardController(
     // ── Voice reference — commands come with a click proof only ──────────
 
     suspend fun design(action: ClientAction): Boolean =
-        act { repo.designVoiceCandidates(bookId, hero.id, action) }.also { if (it) loadCandidates() }
+        act(RefAbout.VOICE) { repo.designVoiceCandidates(bookId, hero.id, action) }.also { if (it) loadCandidates() }
 
     suspend fun upload(fileName: String, mime: String, bytes: ByteArray, refText: String, action: ClientAction): Boolean =
-        act { repo.uploadVoiceCandidate(bookId, hero.id, fileName, mime, bytes, refText, action) }.also { if (it) loadCandidates() }
+        act(RefAbout.VOICE) { repo.uploadVoiceCandidate(bookId, hero.id, fileName, mime, bytes, refText, action) }.also { if (it) loadCandidates() }
 
     suspend fun pin(c: VoiceCandidate, editedRefText: String?): Boolean =
-        act { repo.pinVoiceReference(bookId, hero.id, c.name, if (c.source == "uploaded") editedRefText else null) }
+        act(RefAbout.VOICE) { repo.pinVoiceReference(bookId, hero.id, c.name, if (c.source == "uploaded") editedRefText else null) }
 
     /** «Использовать всё равно» — only after the confirmation of the dialog; the explicit override flag. */
     suspend fun pinOverride(c: VoiceCandidate): Boolean =
-        act { repo.pinVoiceReference(bookId, hero.id, c.name, null, override = true) }
+        act(RefAbout.VOICE) { repo.pinVoiceReference(bookId, hero.id, c.name, null, override = true) }
 
-    suspend fun unpin(): Boolean = act { repo.clearVoiceReference(bookId, hero.id) }
+    suspend fun unpin(): Boolean = act(RefAbout.VOICE) { repo.clearVoiceReference(bookId, hero.id) }
 
     /** READ — only for a pinned reference; failures are silent (the line simply does not show). */
     suspend fun loadAffected() {
@@ -379,16 +419,16 @@ class HeroCardController(
     }
 
     /** «Создать заново» (В6 / В8). */
-    suspend fun resetAuto(): Boolean = act { repo.resetAutoVoice(bookId, hero.id) }.also { if (it) { resetDone = true; loadCandidates() } }
+    suspend fun resetAuto(): Boolean = act(RefAbout.VOICE) { repo.resetAutoVoice(bookId, hero.id) }.also { if (it) { resetDone = true; loadCandidates() } }
 
     /** «Перегенерировать N сцен» — a click only; one client_action_id per click. */
     suspend fun regenerateAffected(action: ClientAction): Boolean {
         val a = affected ?: return false
-        return act { repo.regenerateAffected(bookId, a, action.action_id) }.also { if (it) affected = null }
+        return act(RefAbout.VOICE) { repo.regenerateAffected(bookId, a, action.action_id) }.also { if (it) affected = null }
     }
 
     suspend fun deleteCandidate(c: VoiceCandidate): Boolean =
-        act { repo.deleteVoiceCandidate(bookId, hero.id, c.name) }.also { if (it) loadCandidates() }
+        act(RefAbout.VOICE) { repo.deleteVoiceCandidate(bookId, hero.id, c.name) }.also { if (it) loadCandidates() }
 
     /** The audio of a candidate for «Listen» (a read). */
     suspend fun voiceBytes(name: String): ByteArray = repo.voiceFile(bookId, hero.id, name)
@@ -449,6 +489,96 @@ class HeroCardController(
 
     suspend fun deletePortrait(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
         act { repo.deleteImageCandidate(bookId, hero.id, c.name) }.also { if (it) reloadImages(look) }
+
+    // ── «Одежда» — the look reference A (HERO_CARD.md §6) ─────────────────
+
+    /** Both references of the selected look and the marks; null — not read yet or the server has no such route. */
+    var lookRefs: com.example.animastor.repository.LookImageRefs? = null
+        private set
+    var outfitLook: String? = null
+        private set
+    var outfitError: UiText? = null
+        private set
+    /** Ready images that are out of date with the pinned A; null — none or not counted. */
+    var outfitAffected: com.example.animastor.repository.ImagesAffected? = null
+        private set
+    /** The images command of [outfitAffected] was sent. */
+    var outfitStarted = false
+        private set
+    /** «Счёт попыток сброшен» after «Создать заново». */
+    var outfitReset = false
+        private set
+    private var affectedOf: Any? = null
+    private var startedSha: String? = null
+
+    /** READ. A server without the route: no block, no marks, no error — the card works as before. */
+    suspend fun loadOutfit(look: String) {
+        if (outfitLook != look) {
+            lookRefs = null; outfitError = null; outfitAffected = null; outfitStarted = false; outfitReset = false; affectedOf = null
+        }
+        outfitLook = look
+        try {
+            val res = repo.lookImageRefs(bookId, hero.id, look)
+            if (outfitLook != look) return
+            lookRefs = res
+            outfitError = null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (outfitLook != look) return
+            if (HeroOutfitLogic.isAbsent(e)) { lookRefs = null; outfitError = null } else outfitError = HeroCardLogic.errorText(e, RefAbout.OUTFIT)
+            return
+        }
+        loadOutfitAffected(look)
+    }
+
+    /** READ, once per pinned picture and hero revision: the count is extra, without it the block works. */
+    private suspend fun loadOutfitAffected(look: String) {
+        val sha = lookRefs?.outfit?.takeIf { it.reference_state == "ok" }?.reference?.sha256
+        if (sha != startedSha) outfitStarted = false
+        if (sha == null) { outfitAffected = null; affectedOf = null; return }
+        val key = Triple(look, sha, hero.rev)
+        if (key == affectedOf) return
+        affectedOf = key
+        val found = try { repo.imageRefsAffected(bookId, hero.id, look) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        if (outfitLook == look) outfitAffected = found?.takeIf { it.frames > 0 }
+    }
+
+    /** A series runs: the portrait counts too — an image command makes it first and A right after it. */
+    val outfitPending: Boolean get() = lookRefs?.outfit?.pending == true || lookRefs?.portrait?.pending == true
+
+    private suspend fun outfitAct(look: String, fn: suspend () -> Any?): Boolean =
+        act(RefAbout.OUTFIT, fn).also { if (it && outfitLook == look) loadOutfit(look) }
+
+    /** EXPLICIT command: one manual series of A — the action is built inside the click. */
+    suspend fun createOutfit(look: String, action: ClientAction): Boolean {
+        outfitReset = false
+        return outfitAct(look) { repo.createImageCandidates(bookId, hero.id, look, action, HeroRepository.KIND_OUTFIT) }
+    }
+
+    /** [override] — «Использовать всё равно», only after the confirmation of the dialog. */
+    suspend fun pinOutfit(look: String, c: com.example.animastor.repository.ImageCandidate, override: Boolean = false): Boolean =
+        outfitAct(look) { repo.pinImageReference(bookId, hero.id, look, c.candidate_id ?: "", override) }
+
+    suspend fun unpinOutfit(look: String): Boolean =
+        outfitAct(look) { repo.clearImageReference(bookId, hero.id, look, HeroRepository.KIND_OUTFIT) }
+
+    suspend fun deleteOutfit(look: String, c: com.example.animastor.repository.ImageCandidate): Boolean =
+        outfitAct(look) { repo.deleteImageCandidate(bookId, hero.id, c.name) }
+
+    /** «Создать заново»: unpins only a broken picture and resets the series count; starts nothing. */
+    suspend fun resetOutfit(look: String): Boolean =
+        outfitAct(look) { repo.resetImageReference(bookId, hero.id, look, HeroRepository.KIND_OUTFIT) }.also { if (it) outfitReset = true }
+
+    /** «Сгенерировать картинки» — a click only, the images alone; one client_action_id per click. */
+    suspend fun generateOutfitAffected(action: ClientAction): Boolean {
+        val a = outfitAffected ?: return false
+        return act(RefAbout.OUTFIT) { repo.generateAffectedImages(bookId, a, action.action_id) }.also {
+            if (it) { outfitStarted = true; startedSha = lookRefs?.outfit?.reference?.sha256 }
+        }
+    }
+
+    suspend fun outfitBytes(look: String): ByteArray = repo.outfitImage(bookId, hero.id, look)
 
     /** A portrait picture of a look / a candidate (READ). */
     suspend fun portraitBytes(look: String): ByteArray = repo.lookImage(bookId, hero.id, look)

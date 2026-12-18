@@ -108,7 +108,7 @@
         android:layout_height="wrap_content"
         android:textSize="11sp"
         android:textColor="?attr/colorSecondary"
-        android:singleLine="true"
+        android:maxLines="3"
         android:ellipsize="end"
         android:visibility="gone" />
 

@@ -44,6 +44,16 @@ internal fun faceThumb(ctx: Context, bytes: ByteArray): Bitmap {
     return if (side > max) Bitmap.createScaledBitmap(crop, max, max, true) else crop
 }
 
+/** Whole figures of the block «Одежда» by the sha of the file, no wider than [OUTFIT_DP]. */
+internal val outfitPictures = LruCache<String, Bitmap>(16)
+private const val OUTFIT_DP = 240
+
+internal fun outfitPicture(ctx: Context, bytes: ByteArray): Bitmap {
+    val bmp = MediaDecoder.decodeBitmap(bytes)
+    val max = ctx.dp(OUTFIT_DP)
+    return if (bmp.width > max) Bitmap.createScaledBitmap(bmp, max, (bmp.height.toLong() * max / bmp.width).toInt().coerceAtLeast(1), true) else bmp
+}
+
 /** A stale picture (IMAGE_REFERENCES.md §7.1), web `.hero-ref-stale`: opacity 0.45, grayscale 0.7. */
 internal fun ImageView.mute() {
     alpha = 0.45f

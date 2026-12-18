@@ -118,9 +118,11 @@ class GenerationStartArmingTest {
         assertTrue(branch("BookHasNoText").contains("settleRefusedStart(armed)"))
         // AUTO_VOICE_REFERENCE.md: 409 voice_reference_required / auto_exhausted — nothing runs either
         assertTrue(branch("VoiceRequired").contains("settleRefusedStart(armed)"))
+        // IMAGE_REFERENCES.md §5.2: 409 image_reference_required / image_reference_auto_exhausted — the same
+        assertTrue(branch("ImageRefRequired").contains("settleRefusedStart(armed)"))
         // network / 429 / anything else: unchanged (does not prove that nothing runs)
         assertFalse(branch("Other").contains("settleRefusedStart"))
-        assertEquals(3, Regex("""settleRefusedStart\(armed\)""").findAll(vm).count())
+        assertEquals(4, Regex("""settleRefusedStart\(armed\)""").findAll(vm).count())
     }
 
     @Test fun `the ViewModel port writes the real session state`() {
