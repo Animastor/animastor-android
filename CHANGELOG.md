@@ -3,6 +3,16 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.9 (46) — 2026-12-18 — экраны автоматических референсов (ветка `feat/image-refs-auto-ui`)
+
+- Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §2, §5.4, §8.1, `05-frontend/HERO_CARD.md` §6, `VBOOK_V5_API.md` §4.6, §5.
+- Настройки слоя «Изображение»: выбора «По описанию / По референсам» нет, остался режим «Качество / Черновик»; `PUT layer-config`
+  шлёт только `image_reference_mode`, `affected` — только с режимом. Строка «Путь книги: по референсам» / «Путь книги: по тексту:
+  нет ноды с Edit-2511» в настройках и Генераторе.
+- Генератор: «По тексту: имя — причина» для всех `image_refs_text`. Карусель: `no_reference` — без приглушения, «без референса»,
+  не «Устарело». Ручная серия — 409 `no_reference_worker` с понятным текстом. Общая с web фикстура `imageProfile.fixture.json`.
+- Тесты (JVM): `ImageProfileTest`, `ImageStatesTest`; `testDebugUnitTest` 614/0, `./apk-build.sh release` OK. На устройстве не проверено.
+
 ## 0.8.9 (46) — 2026-12-17 — профиль картинок книги и «Одежда» облика (ветка `feat/image-profile-ui`)
 
 - Нормативно — `animastor-docs` `05-frontend/HERO_CARD.md` §6 «Экран рефа A», `architecture/IMAGE_REFERENCES.md` §2.3, §6.4, §7.1 (web — `bf34a2c`).
