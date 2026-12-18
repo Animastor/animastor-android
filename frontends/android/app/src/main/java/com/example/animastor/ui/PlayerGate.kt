@@ -20,36 +20,57 @@ const val UNIT_REVEAL_TOLERANCE_MS = 150L
 // ~1 frame at 24fps.
 const val UNIT_REVEAL_SAFETY_MARGIN_MS = 40L
 
-/** Start offset (ms) of a unit on the AUDIO master timeline. The audio
- *  timeline is the ONLY semantic timeline the player knows: a unit exists
- *  there (start_ms), its storyboard belongs to it, and the whole-scene
- *  video is a subordinate visualization that we seek to the same position.
- *  No second video timeline (video_start_ms) is computed or consumed — the
- *  player never analyzes the video file. Falls back to cumulative durationMs
- *  for legacy storyboards without timestamps. */
+/** Start offsets (ms) of ALL units on the AUDIO master timeline — the one
+ *  boundary list the unit seek ("Старт" from a unit), the position → unit
+ *  mapping (subtitles, unit change) and the reveal gate read (19.12.2026,
+ *  parity with web-player 0.3.2 `playbackGate.unitStarts`). The audio
+ *  timeline is the ONLY semantic timeline the player knows; no second video
+ *  timeline (video_start_ms) is computed or consumed.
+ *  A unit's own start_ms (server boundary) when present and not before the
+ *  previous unit; otherwise the previous start + its durationMs (cumulative —
+ *  legacy storyboards without timestamps). A missing start_ms is never read
+ *  as 0: that showed the last such unit from the scene start (sc-42f603b3). */
+fun unitStarts(ius: List<IuImageItem>): List<Long> {
+    val out = ArrayList<Long>(ius.size)
+    for (i in ius.indices) {
+        val own = ius[i].startMs
+        val floor = if (i > 0) out[i - 1] else 0L
+        val prev = if (i > 0) out[i - 1] + maxOf(0L, ius[i - 1].durationMs) else 0L
+        out.add(if (own != null && own >= floor) own else prev)
+    }
+    return out
+}
+
+/** Start offset (ms) of a unit on the AUDIO master timeline ([unitStarts]). */
 fun unitStartMs(ius: List<IuImageItem>, unitIndex: Int): Long {
-    val startMs = ius.getOrNull(unitIndex)?.startMs
-    if (startMs != null && startMs > 0) return startMs
-    var seekMs = 0L
-    for (i in 0 until unitIndex) seekMs += ius[i].durationMs
-    return seekMs
+    if (ius.isEmpty() || unitIndex <= 0) return 0L
+    val starts = unitStarts(ius)
+    return starts[minOf(unitIndex, starts.size - 1)]
 }
 
 /** End offset (ms) of a unit on the AUDIO master timeline: the next unit's
- *  start_ms when present (server boundaries), else start_ms + durationMs,
- *  else cumulative durationMs (legacy). Used to bound the reveal gate so a
- *  unit shorter than the reveal tolerance never reveals the video already
- *  inside the NEXT unit. */
+ *  start ([unitStarts]), the last unit — its start + durationMs. Used to
+ *  bound the reveal gate so a unit shorter than the reveal tolerance never
+ *  reveals the video already inside the NEXT unit. */
 fun unitEndMs(ius: List<IuImageItem>, unitIndex: Int): Long {
-    val nextStart = ius.getOrNull(unitIndex + 1)?.startMs
-    if (nextStart != null && nextStart > 0) return nextStart
-    val startMs = ius.getOrNull(unitIndex)?.startMs
-    if (startMs != null && startMs > 0) {
-        return startMs + (ius.getOrNull(unitIndex)?.durationMs ?: 0L)
+    if (ius.isEmpty()) return 0L
+    val starts = unitStarts(ius)
+    val i = unitIndex.coerceIn(0, ius.size - 1)
+    if (i + 1 < starts.size) return starts[i + 1]
+    return starts[i] + maxOf(0L, ius[i].durationMs)
+}
+
+/** The unit playing at audio position [posMs]: the last unit whose start
+ *  ([unitStarts]) is <= posMs — a zero-width unit is passed over. The same
+ *  boundaries the unit seek uses, so "Старт" from unit N shows unit N. */
+fun unitIndexAt(ius: List<IuImageItem>, posMs: Long): Int {
+    if (ius.isEmpty()) return 0
+    val starts = unitStarts(ius)
+    var idx = 0
+    for (i in starts.indices) {
+        if (starts[i] <= posMs) idx = i else break
     }
-    var endMs = 0L
-    for (i in 0..unitIndex) endMs += ius[i].durationMs
-    return endMs
+    return idx
 }
 
 /** Reveal gate (ms) for the video layer after a unit seek: the raw seek

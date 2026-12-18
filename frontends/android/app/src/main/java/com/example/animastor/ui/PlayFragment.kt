@@ -1250,25 +1250,10 @@ class PlayFragment : Fragment(R.layout.fragment_play) {
                     continue
                 }
 
-                // Map position → unit index on the same timeline the seek
-                // uses: server start_ms boundaries when present (handles gaps the
-                // user created in Edit), else cumulative durationMs (legacy).
-                var idx = 0
-                if (ius.firstOrNull()?.startMs != null) {
-                    idx = ius.indexOfLast { (it.startMs ?: 0L) <= pos }
-                    if (idx < 0) idx = 0
-                    if (idx >= ius.size) idx = ius.size - 1
-                } else {
-                    var cumulative = 0L
-                    for ((i, iu) in ius.withIndex()) {
-                        cumulative += iu.durationMs
-                        if (pos < cumulative) {
-                            idx = i
-                            break
-                        }
-                    }
-                    if (idx >= ius.size) idx = ius.size - 1
-                }
+                // Map position → unit index on the same boundaries the seek
+                // uses (PlayerGate.unitStarts: server start_ms — handles gaps the
+                // user created in Edit — a missing one never read as 0).
+                val idx = unitIndexAt(ius, pos)
 
                 if (idx == 0 && sel.index != 0) {
                     delay(500)

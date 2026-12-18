@@ -3,6 +3,17 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.15 (52) — 2026-12-19 — плеер: одни границы юнитов для смены модуля, субтитров и «Старт» (ветка `fix/player-unit-boundaries`)
+
+- Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов», `architecture/ANDROID_WEB_PARITY.md`
+  (web `@animastor/web-player` 0.3.2). Отчёт — `reports/2026-12-19/player-subtitles-out-of-sync.md`.
+- `PlayerGate.unitStarts` — один список начал юнитов: свой `start_ms`, если есть и не раньше предыдущего, иначе начало предыдущего +
+  `durationMs`; отсутствующий `start_ms` больше не читается как 0. `unitIndexAt` (цикл позиции в `PlayFragment`: смена модуля и
+  субтитры), `unitStartMs` («Старт» с модуля), `unitEndMs` (гейт видео) берут его.
+- Причина: `indexOfLast { (startMs ?: 0) <= pos }` при `start_ms: null` у юнитов 2 и 3 (sc-42f603b3, `@animastor/player` 0.5.0)
+  с начала сцены выбирал юнит 3 — как в web.
+- Версия 0.8.15 (52). Тест: `PlayerUnitTimingsTest` (6).
+
 ## 0.8.14 (51) — 2026-12-19 — плеер перечитывает очередь при показе вкладки (ветка `fix/player-stale-queue`)
 
 - Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Повторный показ «Плеера»», `architecture/ANDROID_WEB_PARITY.md`
