@@ -450,4 +450,51 @@ class HeroCardControllerTest {
         assertEquals(0, server.requestCount)
         assertNull(c.affected)
     }
+
+    // ── Owner addendum items 6–8: zoom, creating dots, Generator nav pulse ──
+
+    @Test fun `item 8 - a portrait series keeps its command_id for the nav pulse`() = runBlocking {
+        answer(body = """{"command_id":"cmd-1","existing":false}""")
+        answer(body = """{"candidates":[],"pending":false}""")
+        val c = controller()
+        assertTrue(c.createPortraits("base", HeroCardLogic.clickAction(HeroCardLogic.SOURCE_IMAGE_DESIGN)))
+        assertEquals("cmd-1", c.lastSeriesCommandId)
+        assertEquals("cmd-1", HeroCardLogic.commandIdOf(JsonParser.parseString("""{"command_id":"cmd-1"}""")))
+        assertNull(HeroCardLogic.commandIdOf(JsonParser.parseString("""{"existing":true}""")))
+        assertNull(HeroCardLogic.commandIdOf(null))
+        // The card hands the id to the host, the host arms the Generator nav pulse.
+        val dialog = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
+        assertTrue(dialog.contains("onSeriesStarted(cid)"))
+        val edit = File("src/main/java/com/example/animastor/ui/EditFragment.kt").readText()
+        assertTrue(edit.contains("onSeriesStarted = { commandId -> viewModel.noteHeroSeriesStarted(commandId) }"))
+        val vm = File("src/main/java/com/example/animastor/ui/GenerateViewModel.kt").readText()
+        assertTrue(vm.contains("fun noteHeroSeriesStarted(commandId: String?)"))
+        assertTrue(vm.contains("GenerationStatus.RUNNING"))
+        assertTrue(vm.contains("_repository.getGenerateProgress(bid)"))
+        assertTrue(vm.contains("GenerationStatus.SUCCESS"))
+        assertTrue(vm.contains("GenerationStatus.ERROR"))
+        assertEquals(1500L, com.example.animastor.ui.GenerateViewModel.HERO_SERIES_POLL_MS)
+    }
+
+    @Test fun `items 6 and 7 - zoom closes by X, outside, Esc and Back, pending candidates show Creating dots`() {
+        val dialog = File("src/main/java/com/example/animastor/ui/heroes/HeroCardDialog.kt").readText()
+        assertTrue(dialog.contains("private fun showHeroZoom(load: suspend () -> ByteArray, label: String)"))
+        assertTrue(dialog.contains("R.layout.dialog_edit_zoom"))
+        assertTrue(dialog.contains("R.id.zoomBackdrop") && dialog.contains("R.id.zoomClose"))
+        assertTrue(dialog.contains("KeyEvent.KEYCODE_BACK") && dialog.contains("KeyEvent.KEYCODE_ESCAPE"))
+        assertTrue(dialog.contains("HeroCreatingDots.create(ctx, squareDp = 64)"))
+        assertTrue(dialog.contains("HeroCreatingDots.create(ctx, matchWidth = true)"))
+        // Reduced motion: the system animator scale 0 turns the dot animation off.
+        assertFalse(HeroCreatingDots.shouldAnimate(0f))
+        assertTrue(HeroCreatingDots.shouldAnimate(1f))
+        val dots = File("src/main/java/com/example/animastor/ui/heroes/HeroCreatingDots.kt").readText()
+        assertTrue(dots.contains("ANIMATOR_DURATION_SCALE"))
+        assertTrue(dots.contains("repeatCount = ObjectAnimator.INFINITE"))
+        for (path in listOf("src/main/res/values/strings.xml", "src/main/res/values-ru/strings.xml")) {
+            val xml = File(path).readText()
+            assertTrue(path, xml.contains("name=\"hero_img_cand_creating\""))
+        }
+        assertTrue(File("src/main/res/values-ru/strings.xml").readText().contains(">Создаётся</string>"))
+        assertTrue(File("src/main/res/values/strings.xml").readText().contains(">Creating</string>"))
+    }
 }

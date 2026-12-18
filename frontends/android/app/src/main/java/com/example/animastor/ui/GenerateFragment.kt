@@ -21,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.animastor.R
 import com.example.animastor.databinding.DialogGenerateScopeBinding
 import com.example.animastor.repository.GenerateApiV2
+import com.example.animastor.repository.GenImageRefsText
 import com.example.animastor.databinding.FragmentGenerateBinding
 import com.example.animastor.databinding.ItemAnalysisOverallRowBinding
 import com.example.animastor.databinding.ItemAnalysisTaskRowBinding
@@ -191,6 +192,15 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                     setToggleChecked(b.videoToggle, viewModel.videoEnabled(), videoToggleListener)
                     updateHeaderPanelStyle(b.videoHeaderRow, b.videoAccentBar, b.videoLabel, viewModel.videoEnabled())
                 }
+            }
+        }
+
+        // ── Book image path (IMAGE_REFERENCES.md §2, §8.1) ──
+        lifecycleScope.launch {
+            viewModel.imagePathFlow.collect { path ->
+                val line = imagePathLine(path)
+                b.genImagePath.text = line ?: ""
+                b.genImagePath.visibility = if (line != null) View.VISIBLE else View.GONE
             }
         }
 
@@ -585,6 +595,31 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
      * retry pause keeps its spinner/timer; below it — the countdown line and
      * (optionally) the reason of the last error. The client performs no action.
      */
+    /** IMAGE_REFERENCES.md §2, §8.1: «Путь книги: по референсам» / «… по тексту: нет ноды с Edit-2511». */
+    private fun imagePathLine(p: ImageProfile?): String? {
+        if (p == null) return null
+        val reason = when {
+            p.isReference -> R.string.image_path_reference
+            p.isTextNoWorker -> R.string.image_path_text_no_worker
+            else -> R.string.image_path_text
+        }
+        return getString(reason)
+    }
+
+    /** IMAGE_REFERENCES.md §5.4: «По тексту: Светлана — одежда не описана». */
+    private fun imageRefsTextLine(items: List<GenImageRefsText>): String? =
+        GenerateApiV2.imageRefsTextLine(items) { key, args ->
+            val res = when (key) {
+                "image_ref_text_clothes_empty" -> R.string.image_ref_text_clothes_empty
+                "image_ref_text_auto_failed" -> R.string.image_ref_text_auto_failed
+                "image_ref_text_auto_exhausted" -> R.string.image_ref_text_auto_exhausted
+                "image_ref_text_reference_broken" -> R.string.image_ref_text_reference_broken
+                "gen_image_refs_text" -> R.string.gen_image_refs_text
+                else -> R.string.image_ref_text_unknown
+            }
+            if (args.isEmpty()) getString(res) else getString(res, *args.toTypedArray())
+        }
+
     /** AUTO_VOICE_REFERENCE.md: «Готовим голоса: диктор, Иван» / «Пропущено сцен: N — …» (web parity). */
     private fun voiceNoteText(taskRow: TaskRow): String? {
         val parts = mutableListOf<String>()
@@ -595,6 +630,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         if (taskRow.voiceSkipped > 0) parts.add(getString(R.string.gen_voice_skipped, taskRow.voiceSkipped))
         // IMAGE_REFERENCES.md §5: the images row — «Готовим референсы: Юра, Анна»
         taskRow.imageRefsPreparing?.let { parts.add(getString(R.string.gen_image_refs_preparing, it)) }
+        imageRefsTextLine(taskRow.imageRefsText)?.let { parts.add(it) }
         if (taskRow.imageRefSkipped > 0) parts.add(getString(R.string.gen_image_ref_skipped, taskRow.imageRefSkipped.toString()))
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }

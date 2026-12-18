@@ -36,6 +36,13 @@ sealed class UiText {
 enum class RefAbout { PORTRAIT, OUTFIT, VOICE }
 
 object HeroCardLogic {
+    /** The command_id of a POST …/image-refs/candidates answer (a real image_reference command). */
+    fun commandIdOf(r: Any?): String? {
+        val o = r as? com.google.gson.JsonObject ?: return null
+        val p = o.get("command_id") ?: return null
+        return runCatching { if (p.isJsonPrimitive) p.asString else null }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     /** The candidate list is re-read this often while a command runs (HERO_CARD.md §6). */
     const val CANDIDATES_POLL_MS = 3000L
 
@@ -77,6 +84,7 @@ object HeroCardLogic {
 
     /** 409 codes whose text depends on the reference (HERO_CARD.md §6); null — the common text of [errorText]. */
     private fun refCodeKey(code: String?, about: RefAbout): String? = when (code) {
+        "no_reference_worker" -> "hero_err_no_reference_worker"
         "image_reference_portrait_required" -> "hero_err_outfit_portrait_required"
         "candidate_without_waist" -> "hero_err_outfit_without_waist"
         "reference_locked" -> when (about) { RefAbout.OUTFIT -> "hero_err_outfit_locked"; RefAbout.VOICE -> "hero_err_voice_locked"; else -> null }
@@ -466,9 +474,20 @@ class HeroCardController(
         if (imageLook == null || imageLook == look) loadImageCandidates(look)
     }
 
+    /** The command_id of the last started series (for the Generator nav pulse); null — none. */
+    var lastSeriesCommandId: String? = null
+
     /** EXPLICIT command: one manual portrait series — the action is built inside the click. */
-    suspend fun createPortraits(look: String, action: ClientAction): Boolean =
-        act { repo.createImageCandidates(bookId, hero.id, look, action) }.also { if (it) reloadImages(look) }
+    suspend fun createPortraits(look: String, action: ClientAction): Boolean {
+        var cid: String? = null
+        val ok = act {
+            val r = repo.createImageCandidates(bookId, hero.id, look, action)
+            cid = HeroCardLogic.commandIdOf(r)
+            r
+        }
+        if (ok) { lastSeriesCommandId = cid; reloadImages(look) }
+        return ok
+    }
 
     suspend fun uploadPortrait(look: String, fileName: String, mime: String, bytes: ByteArray): Boolean =
         act { repo.uploadImageCandidate(bookId, hero.id, fileName, mime, bytes, look) }.also { if (it) reloadImages(look) }
@@ -553,7 +572,14 @@ class HeroCardController(
     /** EXPLICIT command: one manual series of A — the action is built inside the click. */
     suspend fun createOutfit(look: String, action: ClientAction): Boolean {
         outfitReset = false
-        return outfitAct(look) { repo.createImageCandidates(bookId, hero.id, look, action, HeroRepository.KIND_OUTFIT) }
+        var cid: String? = null
+        val ok = outfitAct(look) {
+            val r = repo.createImageCandidates(bookId, hero.id, look, action, HeroRepository.KIND_OUTFIT)
+            cid = HeroCardLogic.commandIdOf(r)
+            r
+        }
+        if (ok) lastSeriesCommandId = cid
+        return ok
     }
 
     /** [override] — «Использовать всё равно», only after the confirmation of the dialog. */

@@ -734,6 +734,8 @@ data class ProgressTask(
     val voice_skipped: Int = 0,
     /** IMAGE_REFERENCES.md §5: heroes whose references the image command prepares. */
     val image_refs_preparing: String? = null,
+    /** IMAGE_REFERENCES.md §5.4: heroes drawn from the text and why. */
+    val image_refs_text: List<GenImageRefsText>? = null,
     /** Scenes skipped for want of a hero reference. */
     val image_ref_skipped: Int = 0,
     val task_id: String? = null,

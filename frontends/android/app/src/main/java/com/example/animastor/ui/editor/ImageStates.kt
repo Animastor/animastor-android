@@ -72,7 +72,7 @@ class ImageStates(private val scope: CoroutineScope, private val read: suspend (
                 val fresh = try {
                     statesOf(read(id))
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-                _known.value = fresh ?: _known.value?.mapValues { it.value.copy(stale = false) }
+                _known.value = fresh ?: _known.value?.mapValues { it.value.copy(stale = false, noReference = false) }
             } while (again)
         }
     }
@@ -86,7 +86,7 @@ class ImageStates(private val scope: CoroutineScope, private val read: suspend (
 
         private fun statesOf(answer: ImageStatesResponse): Map<String, ImageState> = buildMap {
             for (item in answer.items.orEmpty()) for ((unit, picture) in item.units.orEmpty()) {
-                put(keyOf(item.gen_chapter_id, item.gen_scene_id, unit), ImageState(picture.state == "stale", picture.version))
+                put(keyOf(item.gen_chapter_id, item.gen_scene_id, unit), ImageState(picture.state == "stale", picture.version, picture.state == "no_reference"))
             }
         }
     }

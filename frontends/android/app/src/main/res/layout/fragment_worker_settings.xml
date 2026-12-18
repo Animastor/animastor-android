@@ -240,43 +240,12 @@
                         android:letterSpacing="0.06"
                         android:textStyle="bold" />
 
-                    <LinearLayout
-                        android:id="@+id/imageProfileSeg"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal"
-                        android:background="@drawable/bg_segmented"
-                        android:padding="4dp">
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/imageProfilePassport"
-                            style="@style/Widget.Animastor.SegButton"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:minHeight="40dp"
-                            android:layout_weight="1"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/image_profile_passport" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/imageProfileReference"
-                            style="@style/Widget.Animastor.SegButton"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:minHeight="40dp"
-                            android:layout_weight="1"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/image_profile_reference" />
-
-                    </LinearLayout>
-
                     <TextView
-                        android:id="@+id/imageProfileHint"
+                        android:id="@+id/imageProfilePath"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:textSize="12sp"
+                        android:textSize="13sp"
                         android:textColor="?attr/colorOnSurfaceVariant" />
 
                     <TextView

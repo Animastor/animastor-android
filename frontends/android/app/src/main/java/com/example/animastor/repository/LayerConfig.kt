@@ -22,6 +22,8 @@ data class LayerConfigResponse(
     val analysis_parallelism: Int? = null,
     /** IMAGE_REFERENCES.md §2: passport | reference; absent on a server before stage 2. */
     val image_profile: String? = null,
+    /** Actual path reason: null | no_reference_worker (IMAGE_REFERENCES.md §8.1). */
+    val image_path_reason: String? = null,
     /** quality | draft — of the profile `reference`. */
     val image_reference_mode: String? = null
 )

@@ -385,11 +385,9 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
 
     private fun bindImageProfile(c: ImageProfileController) {
         val b = binding ?: return
-        fun pick(next: ImageProfile) { if (next != c.current && !c.saving && c.ask == null) confirmImageProfile(c, next) }
-        b.imageProfilePassport.setOnClickListener { pick(c.current.copy(profile = ImageProfile.PASSPORT)) }
-        b.imageProfileReference.setOnClickListener { pick(c.current.copy(profile = ImageProfile.REFERENCE)) }
-        b.imageModeQuality.setOnClickListener { pick(c.current.copy(mode = ImageProfile.QUALITY)) }
-        b.imageModeDraft.setOnClickListener { pick(c.current.copy(mode = ImageProfile.DRAFT)) }
+        fun pick(next: String) { if (next != c.current.mode && !c.saving && c.ask == null) confirmImageProfile(c, next) }
+        b.imageModeQuality.setOnClickListener { pick(ImageProfile.QUALITY) }
+        b.imageModeDraft.setOnClickListener { pick(ImageProfile.DRAFT) }
         b.imageProfileOpenGenerator.setOnClickListener { (activity as? MainActivity)?.let { a -> a.leaveOverlaysAnd { a.switchToGenerateTab() } } }
         renderImageProfile(c)
     }
@@ -399,10 +397,13 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
         fun show(v: View, on: Boolean) { v.visibility = if (on) View.VISIBLE else View.GONE }
         val reference = c.current.isReference
         show(b.imageProfileCard, true)
-        b.imageProfilePassport.isSelected = !reference
-        b.imageProfileReference.isSelected = reference
-        b.imageProfileHint.setText(if (reference) R.string.image_profile_reference_hint else R.string.image_profile_passport_hint)
-        listOf(b.imageModeLabel, b.imageModeSeg, b.imageModeHint).forEach { show(it, reference) }
+        val path = when (c.current.pathReasonKey) {
+            "image_path_reference" -> R.string.image_path_reference
+            "image_path_text_no_worker" -> R.string.image_path_text_no_worker
+            else -> R.string.image_path_text
+        }
+        b.imageProfilePath.text = getString(path)
+        listOf(b.imageModeLabel, b.imageModeSeg, b.imageModeHint).forEach { show(it, true) }
         b.imageModeQuality.isSelected = c.current.mode == ImageProfile.QUALITY
         b.imageModeDraft.isSelected = c.current.mode == ImageProfile.DRAFT
         val saved = c.saved
@@ -413,7 +414,7 @@ class WorkerSettingsFragment : Fragment(R.layout.fragment_worker_settings) {
     }
 
     /** The count first, then «Сменить»: without the count nothing can be saved. */
-    private fun confirmImageProfile(c: ImageProfileController, next: ImageProfile) {
+    private fun confirmImageProfile(c: ImageProfileController, next: String) {
         val ctx = context ?: return
         val session = loadSession
         val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx)

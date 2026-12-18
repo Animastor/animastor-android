@@ -1,133 +1,724 @@
 {
   "_comment": "Image profile «reference»: answers of the backend (HERO_CARD.md §6, IMAGE_REFERENCES.md §6.4) and the texts of the card. The SAME file lies in animastor-web (frontends/app/src/features/heroes/imageProfile.fixture.json) and animastor-android (app/src/test/resources/imageProfile.fixture.json): change both.",
   "layer_config": {
-    "new_passport": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "passport", "image_reference_mode": "quality" },
-    "new_reference": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30, "image_profile": "reference", "image_reference_mode": "quality" },
-    "old_server": { "book_id": "b1", "audio_enabled": true, "image_enabled": true, "video_enabled": true, "chunk_size": 3, "image_timeout_minutes": 30 }
-  },
-  "profile_affected": {
-    "some": { "book_id": "b1", "image_profile": "reference", "image_reference_mode": "quality", "affected_count": 7, "frames": 5, "video_scenes": 2, "scenes": [{ "chapter_id": "ch-000001", "scene_id": "sc-000011", "unit_ids": ["iu-1", "iu-2", "iu-3", "iu-4", "iu-5"], "video_ready": true }] },
-    "none": { "book_id": "b1", "image_profile": "passport", "image_reference_mode": "quality", "affected_count": 0, "frames": 0, "video_scenes": 0, "scenes": [] }
-  },
-  "look_refs": {
-    "book_id": "b1", "hero_id": "yura", "look": "coat", "episodic": null, "check_marks": false, "marks": [],
-    "portrait": {
-      "look": "base", "kind": "portrait", "candidates": [], "pending": false, "episodic": null, "ref_look": "base",
-      "reference": { "file": "refs/images/yura/portrait_01.png", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "portrait", "source": "generated", "locked": true },
-      "reference_state": "ok", "reference_origin": null, "reference_broken": false, "series": { "in_window": 1, "per_day": 2 }
+    "new_passport": {
+      "book_id": "b1",
+      "audio_enabled": true,
+      "image_enabled": true,
+      "video_enabled": true,
+      "chunk_size": 3,
+      "image_timeout_minutes": 30,
+      "image_profile": "passport",
+      "image_path_reason": "no_reference_worker",
+      "image_reference_mode": "quality"
     },
-    "outfit": {
-      "look": "coat", "kind": "full_body",
-      "candidates": [
-        { "name": "coat.m-a1-1.png", "candidate_id": "m-a1-1", "look": "coat", "kind": "full_body", "status": "ready", "source": "generated", "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "width": 1024, "height": 1360, "verdict": "approved", "problems": [], "warnings": [], "score": 62, "check": { "face_count": 1, "feet_in_frame": true, "similarity": 0.62, "teeth": 0 }, "waist_name": "coat.m-a1-1.waist.png", "overridable": false, "verification_override": false, "pinned": false, "origin": null, "auto": null, "series": { "series": 1, "n": 1 } },
-        { "name": "coat.m-a1-2.png", "candidate_id": "m-a1-2", "look": "coat", "kind": "full_body", "status": "ready", "source": "generated", "sha256": "2222222222222222222222222222222222222222222222222222222222222222", "width": 1024, "height": 1360, "verdict": "retry_needed", "problems": ["feet_cut"], "warnings": [], "score": 0, "check": { "face_count": 1, "feet_in_frame": false, "similarity": 0.58, "teeth": 0 }, "waist_name": "coat.m-a1-2.waist.png", "overridable": true, "verification_override": false, "pinned": false, "origin": null, "auto": null, "series": { "series": 1, "n": 2 } }
-      ],
-      "pending": false, "episodic": null, "ref_look": "coat", "check_marks": false, "marks": [],
-      "clothes": "long dark grey wool coat", "clothes_empty": false, "portrait_ready": true, "stale_reasons": [],
-      "reference": null, "reference_state": null, "reference_freshness": null, "reference_warning": null,
-      "reference_origin": null, "reference_auto_verdict": null, "reference_broken": false, "series": { "in_window": 1, "per_day": 2 }
+    "new_reference": {
+      "book_id": "b1",
+      "audio_enabled": true,
+      "image_enabled": true,
+      "video_enabled": true,
+      "chunk_size": 3,
+      "image_timeout_minutes": 30,
+      "image_profile": "reference",
+      "image_path_reason": null,
+      "image_reference_mode": "quality"
+    },
+    "new_draft": {
+      "book_id": "b1",
+      "audio_enabled": true,
+      "image_enabled": true,
+      "video_enabled": true,
+      "chunk_size": 3,
+      "image_timeout_minutes": 30,
+      "image_profile": "reference",
+      "image_path_reason": null,
+      "image_reference_mode": "draft"
+    },
+    "old_server": {
+      "book_id": "b1",
+      "audio_enabled": true,
+      "image_enabled": true,
+      "video_enabled": true,
+      "chunk_size": 3,
+      "image_timeout_minutes": 30
     }
   },
-  "outfit_reference": { "file": "refs/images/yura/coat.m-a1-1.png", "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "kind": "full_body", "source": "generated", "model": "qwen-image-edit-2511", "seed": 421337, "locked": true },
+  "path_lines": {
+    "reference": {
+      "ru": "Картинки рисуются по референсам героев",
+      "en": "Images are drawn from hero references"
+    },
+    "text_no_worker": {
+      "ru": "Картинки рисуются по описанию: нет подходящего GPU-сервера",
+      "en": "Images are drawn from the description: no suitable GPU server"
+    }
+  },
+  "image_states": {
+    "book_id": "b1",
+    "build_id": "build_b1",
+    "items": [
+      {
+        "gen_chapter_id": "_pages",
+        "gen_scene_id": "pg-1",
+        "units": {
+          "page": {
+            "state": "ready",
+            "version": "p1"
+          }
+        }
+      },
+      {
+        "gen_chapter_id": "ch-0",
+        "gen_scene_id": "sc-1",
+        "units": {
+          "iu0000": {
+            "state": "no_reference",
+            "version": "nr1",
+            "reason": "no_reference_worker"
+          },
+          "iu0001": {
+            "state": "stale",
+            "version": "st1"
+          }
+        }
+      }
+    ]
+  },
+  "profile_affected": {
+    "some": {
+      "book_id": "b1",
+      "image_profile": "reference",
+      "image_reference_mode": "quality",
+      "affected_count": 7,
+      "frames": 5,
+      "video_scenes": 2,
+      "scenes": [
+        {
+          "chapter_id": "ch-000001",
+          "scene_id": "sc-000011",
+          "unit_ids": [
+            "iu-1",
+            "iu-2",
+            "iu-3",
+            "iu-4",
+            "iu-5"
+          ],
+          "video_ready": true
+        }
+      ]
+    },
+    "none": {
+      "book_id": "b1",
+      "image_profile": "passport",
+      "image_reference_mode": "quality",
+      "affected_count": 0,
+      "frames": 0,
+      "video_scenes": 0,
+      "scenes": []
+    }
+  },
+  "look_refs": {
+    "book_id": "b1",
+    "hero_id": "yura",
+    "look": "coat",
+    "episodic": null,
+    "check_marks": false,
+    "marks": [],
+    "portrait": {
+      "look": "base",
+      "kind": "portrait",
+      "candidates": [],
+      "pending": false,
+      "episodic": null,
+      "ref_look": "base",
+      "reference": {
+        "file": "refs/images/yura/portrait_01.png",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "portrait",
+        "source": "generated",
+        "locked": true
+      },
+      "reference_state": "ok",
+      "reference_origin": null,
+      "reference_broken": false,
+      "series": {
+        "in_window": 1,
+        "per_day": 2
+      }
+    },
+    "outfit": {
+      "look": "coat",
+      "kind": "full_body",
+      "candidates": [
+        {
+          "name": "coat.m-a1-1.png",
+          "candidate_id": "m-a1-1",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "ready",
+          "source": "generated",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "width": 1024,
+          "height": 1360,
+          "verdict": "approved",
+          "problems": [],
+          "warnings": [],
+          "score": 62,
+          "check": {
+            "face_count": 1,
+            "feet_in_frame": true,
+            "similarity": 0.62,
+            "teeth": 0
+          },
+          "waist_name": "coat.m-a1-1.waist.png",
+          "overridable": false,
+          "verification_override": false,
+          "pinned": false,
+          "origin": null,
+          "auto": null,
+          "series": {
+            "series": 1,
+            "n": 1
+          }
+        },
+        {
+          "name": "coat.m-a1-2.png",
+          "candidate_id": "m-a1-2",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "ready",
+          "source": "generated",
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "width": 1024,
+          "height": 1360,
+          "verdict": "retry_needed",
+          "problems": [
+            "feet_cut"
+          ],
+          "warnings": [],
+          "score": 0,
+          "check": {
+            "face_count": 1,
+            "feet_in_frame": false,
+            "similarity": 0.58,
+            "teeth": 0
+          },
+          "waist_name": "coat.m-a1-2.waist.png",
+          "overridable": true,
+          "verification_override": false,
+          "pinned": false,
+          "origin": null,
+          "auto": null,
+          "series": {
+            "series": 1,
+            "n": 2
+          }
+        }
+      ],
+      "pending": false,
+      "episodic": null,
+      "ref_look": "coat",
+      "check_marks": false,
+      "marks": [],
+      "clothes": "long dark grey wool coat",
+      "clothes_empty": false,
+      "portrait_ready": true,
+      "stale_reasons": [],
+      "reference": null,
+      "reference_state": null,
+      "reference_freshness": null,
+      "reference_warning": null,
+      "reference_origin": null,
+      "reference_auto_verdict": null,
+      "reference_broken": false,
+      "series": {
+        "in_window": 1,
+        "per_day": 2
+      }
+    }
+  },
+  "outfit_reference": {
+    "file": "refs/images/yura/coat.m-a1-1.png",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "kind": "full_body",
+    "source": "generated",
+    "model": "qwen-image-edit-2511",
+    "seed": 421337,
+    "locked": true
+  },
   "outfit_patch": {
-    "pinned_person": { "reference_state": "ok", "reference_freshness": "fresh", "reference_origin": null },
-    "pinned_auto": { "reference_state": "ok", "reference_freshness": "fresh", "reference_origin": "auto", "reference_auto_verdict": "review" },
-    "stale_outfit": { "reference_state": "outdated", "reference_freshness": "stale", "stale_reasons": ["outfit_changed"] },
-    "stale_portrait": { "reference_state": "outdated", "reference_freshness": "stale", "stale_reasons": ["portrait_changed"] },
-    "broken": { "reference_state": "missing", "reference_broken": true },
-    "clothes_empty": { "clothes": "", "clothes_empty": true, "candidates": [] },
-    "no_portrait": { "portrait_ready": false, "candidates": [] },
-    "exhausted": { "candidates": [], "series": { "in_window": 2, "per_day": 2 } },
-    "pending": { "pending": true, "candidates": [{ "name": "coat.m-a1-1.png", "candidate_id": "m-a1-1", "look": "coat", "kind": "full_body", "status": "pending", "source": "generated", "problems": [], "warnings": [], "waist_name": null, "pinned": false }] },
-    "without_waist": { "candidates": [{ "name": "coat.m-a1-1.png", "candidate_id": "m-a1-1", "look": "coat", "kind": "full_body", "status": "ready", "source": "generated", "sha256": "3333333333333333333333333333333333333333333333333333333333333333", "verdict": "retry_needed", "problems": ["waist_failed"], "warnings": [], "waist_name": null, "overridable": true, "pinned": false }] }
+    "pinned_person": {
+      "reference_state": "ok",
+      "reference_freshness": "fresh",
+      "reference_origin": null
+    },
+    "pinned_auto": {
+      "reference_state": "ok",
+      "reference_freshness": "fresh",
+      "reference_origin": "auto",
+      "reference_auto_verdict": "review"
+    },
+    "stale_outfit": {
+      "reference_state": "outdated",
+      "reference_freshness": "stale",
+      "stale_reasons": [
+        "outfit_changed"
+      ]
+    },
+    "stale_portrait": {
+      "reference_state": "outdated",
+      "reference_freshness": "stale",
+      "stale_reasons": [
+        "portrait_changed"
+      ]
+    },
+    "broken": {
+      "reference_state": "missing",
+      "reference_broken": true
+    },
+    "clothes_empty": {
+      "clothes": "",
+      "clothes_empty": true,
+      "candidates": []
+    },
+    "no_portrait": {
+      "portrait_ready": false,
+      "candidates": []
+    },
+    "exhausted": {
+      "candidates": [],
+      "series": {
+        "in_window": 2,
+        "per_day": 2
+      }
+    },
+    "pending": {
+      "pending": true,
+      "candidates": [
+        {
+          "name": "coat.m-a1-1.png",
+          "candidate_id": "m-a1-1",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "pending",
+          "source": "generated",
+          "problems": [],
+          "warnings": [],
+          "waist_name": null,
+          "pinned": false
+        }
+      ]
+    },
+    "without_waist": {
+      "candidates": [
+        {
+          "name": "coat.m-a1-1.png",
+          "candidate_id": "m-a1-1",
+          "look": "coat",
+          "kind": "full_body",
+          "status": "ready",
+          "source": "generated",
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "verdict": "retry_needed",
+          "problems": [
+            "waist_failed"
+          ],
+          "warnings": [],
+          "waist_name": null,
+          "overridable": true,
+          "pinned": false
+        }
+      ]
+    }
   },
   "marks": {
-    "clear": [{ "text": "a thin scar on his right temple", "side": "right", "side_clear": true }],
-    "unclear": [{ "text": "small dark mole on the left cheek", "side": "left", "side_clear": false }],
-    "no_side": [{ "text": "tattoo of an anchor", "side": null, "side_clear": false }]
+    "clear": [
+      {
+        "text": "a thin scar on his right temple",
+        "side": "right",
+        "side_clear": true
+      }
+    ],
+    "unclear": [
+      {
+        "text": "small dark mole on the left cheek",
+        "side": "left",
+        "side_clear": false
+      }
+    ],
+    "no_side": [
+      {
+        "text": "tattoo of an anchor",
+        "side": null,
+        "side_clear": false
+      }
+    ]
   },
   "hero_affected": {
-    "hero_id": "yura", "look": "coat", "book_id": "b1", "image_profile": "reference", "image_reference_mode": "quality", "affected_count": 4, "frames": 3, "video_scenes": 1,
+    "hero_id": "yura",
+    "look": "coat",
+    "book_id": "b1",
+    "image_profile": "reference",
+    "image_reference_mode": "quality",
+    "affected_count": 4,
+    "frames": 3,
+    "video_scenes": 1,
     "scenes": [
-      { "chapter_id": "ch-000002", "scene_id": "sc-000021", "unit_ids": ["iu-1", "iu-2"], "video_ready": true },
-      { "chapter_id": "ch-000002", "scene_id": "sc-000022", "unit_ids": ["iu-1"], "video_ready": false }
+      {
+        "chapter_id": "ch-000002",
+        "scene_id": "sc-000021",
+        "unit_ids": [
+          "iu-1",
+          "iu-2"
+        ],
+        "video_ready": true
+      },
+      {
+        "chapter_id": "ch-000002",
+        "scene_id": "sc-000022",
+        "unit_ids": [
+          "iu-1"
+        ],
+        "video_ready": false
+      }
     ]
   },
   "progress": {
     "image_refs_preparing": [
-      { "hero_id": "yura", "look": "base", "name": "Юра", "status": "running" },
-      { "hero_id": "yura", "look": "coat", "name": "Юра", "status": "queued" },
-      { "hero_id": "anna", "look": "base", "name": "anna", "status": "queued" }
+      {
+        "hero_id": "yura",
+        "look": "base",
+        "name": "Юра",
+        "status": "running"
+      },
+      {
+        "hero_id": "yura",
+        "look": "coat",
+        "name": "Юра",
+        "status": "queued"
+      },
+      {
+        "hero_id": "anna",
+        "look": "base",
+        "name": "anna",
+        "status": "queued"
+      }
     ],
     "skipped": {
-      "skipped_image_reference_failed": ["sc-000021", "sc-000022"],
-      "skipped_image_reference_broken": ["sc-000022", "sc-000031"],
-      "skipped_image_reference_wait_lost": ["sc-000032"],
-      "skipped_needs_audio": ["sc-000099"]
+      "skipped_image_reference_failed": [
+        "sc-000021",
+        "sc-000022"
+      ],
+      "skipped_image_reference_broken": [
+        "sc-000022",
+        "sc-000031"
+      ],
+      "skipped_image_reference_wait_lost": [
+        "sc-000032"
+      ],
+      "skipped_needs_audio": [
+        "sc-000099"
+      ]
     },
     "names": "Юра, anna",
-    "skipped_count": 4
+    "skipped_count": 4,
+    "image_refs_text": [
+      {
+        "hero_id": "svetlana",
+        "look": "base",
+        "name": "Светлана",
+        "reason": "clothes_empty"
+      },
+      {
+        "hero_id": "yura",
+        "look": "coat",
+        "name": "Юра",
+        "reason": "reference_broken"
+      },
+      {
+        "hero_id": "anna",
+        "look": "base",
+        "name": "anna",
+        "reason": "auto_exhausted"
+      },
+      {
+        "hero_id": "ivan",
+        "look": "base",
+        "name": "Иван",
+        "reason": "auto_failed"
+      }
+    ],
+    "image_path": {
+      "image_profile": "passport",
+      "reason": "no_reference_worker"
+    },
+    "image_refs_text_ru": "По тексту: Светлана — одежда не описана; Юра — референс не работает; anna — серии на сегодня закончились; Иван — референс не удалось создать",
+    "image_refs_text_en": "From text: Светлана — clothes are not described; Юра — the reference does not work; anna — no series left today; Иван — could not create the reference"
   },
   "errors": [
-    { "about": "profile", "status": 409, "body": { "command_id": "c1", "error": "image_profile_busy", "code": "image_profile_busy", "message": "images of this book are being generated" },
+    {
+      "about": "profile",
+      "status": 409,
+      "body": {
+        "command_id": "c1",
+        "error": "image_profile_busy",
+        "code": "image_profile_busy",
+        "message": "images of this book are being generated"
+      },
       "ru": "Сейчас рисуются картинки этой книги. Дождитесь конца или остановите генерацию, затем смените профиль.",
-      "en": "Images of this book are being generated. Wait for the end or stop the generation, then change the profile." },
-    { "about": "portrait", "status": 409, "body": { "reason": "no_passport", "error": "image_reference_episodic", "code": "image_reference_episodic", "message": "x" },
+      "en": "Images of this book are being generated. Wait for the end or stop the generation, then change the profile."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "reason": "no_passport",
+        "error": "image_reference_episodic",
+        "code": "image_reference_episodic",
+        "message": "x"
+      },
       "ru": "У героя нет внешности — портрет не создаётся, он рисуется по тексту.",
-      "en": "The hero has no appearance — the portrait is not created, the hero is drawn from the text." },
-    { "about": "portrait", "status": 409, "body": { "error": "image_reference_uses_base", "code": "image_reference_uses_base", "message": "x" },
+      "en": "The hero has no appearance — the portrait is not created, the hero is drawn from the text."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "error": "image_reference_uses_base",
+        "code": "image_reference_uses_base",
+        "message": "x"
+      },
       "ru": "Этот облик меняет только одежду и использует портрет базового облика — свой ему не нужен.",
-      "en": "This look changes only clothes and uses the base portrait — it needs no portrait of its own." },
-    { "about": "portrait", "status": 409, "body": { "error": "reference_locked", "code": "reference_locked", "message": "x" },
+      "en": "This look changes only clothes and uses the base portrait — it needs no portrait of its own."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "error": "reference_locked",
+        "code": "reference_locked",
+        "message": "x"
+      },
       "ru": "Годный портрет закреплён. Сначала снимите его.",
-      "en": "A usable portrait is pinned. Unpin it first." },
-    { "about": "portrait", "status": 409, "body": { "error": "image_reference_pending", "code": "image_reference_pending", "message": "x" },
+      "en": "A usable portrait is pinned. Unpin it first."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "error": "image_reference_pending",
+        "code": "image_reference_pending",
+        "message": "x"
+      },
       "ru": "Портрет уже создаётся. Дождитесь окончания серии.",
-      "en": "A portrait is already being created. Wait for the series to finish." },
-    { "about": "portrait", "status": 409, "body": { "series_per_day": 2, "error": "image_reference_series_exhausted", "code": "image_reference_series_exhausted", "message": "x" },
+      "en": "A portrait is already being created. Wait for the series to finish."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "series_per_day": 2,
+        "error": "image_reference_series_exhausted",
+        "code": "image_reference_series_exhausted",
+        "message": "x"
+      },
       "ru": "За сутки уже было серий: 2. Попробуйте завтра или нажмите «Создать заново».",
-      "en": "Series in the last 24 h: 2, the limit. Try tomorrow or press “Create again”." },
-    { "about": "portrait", "status": 409, "body": { "overridable": true, "error": "candidate_not_verified", "code": "candidate_not_verified", "message": "x" },
+      "en": "Series in the last 24 h: 2, the limit. Try tomorrow or press “Create again”."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "overridable": true,
+        "error": "candidate_not_verified",
+        "code": "candidate_not_verified",
+        "message": "x"
+      },
       "ru": "Проверка портрета не пройдена. Нажмите «Использовать всё равно», если он подходит.",
-      "en": "The portrait did not pass the check. Press “Use anyway” if it fits." },
-    { "about": "outfit", "status": 409, "body": { "reason": "appearance_empty", "error": "image_reference_episodic", "code": "image_reference_episodic", "message": "x" },
+      "en": "The portrait did not pass the check. Press “Use anyway” if it fits."
+    },
+    {
+      "about": "portrait",
+      "status": 409,
+      "body": {
+        "error": "no_reference_worker",
+        "code": "no_reference_worker",
+        "message": "x"
+      },
+      "ru": "Нет подходящего GPU-сервера для референсов. Кадры рисуются по описанию.",
+      "en": "No suitable GPU server for references. Frames are drawn from the description."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "reason": "appearance_empty",
+        "error": "image_reference_episodic",
+        "code": "image_reference_episodic",
+        "message": "x"
+      },
       "ru": "У облика пустая внешность — сначала опишите внешность.",
-      "en": "The look has an empty appearance — describe the appearance first." },
-    { "about": "outfit", "status": 409, "body": { "error": "image_reference_portrait_required", "code": "image_reference_portrait_required", "message": "x" },
+      "en": "The look has an empty appearance — describe the appearance first."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "error": "image_reference_portrait_required",
+        "code": "image_reference_portrait_required",
+        "message": "x"
+      },
       "ru": "Сначала нужен годный портрет: картинка в одежде делается с него. Создайте и закрепите портрет.",
-      "en": "A usable portrait comes first: the picture in clothes is made from it. Create and pin a portrait." },
-    { "about": "outfit", "status": 409, "body": { "error": "reference_locked", "code": "reference_locked", "message": "x" },
+      "en": "A usable portrait comes first: the picture in clothes is made from it. Create and pin a portrait."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "error": "reference_locked",
+        "code": "reference_locked",
+        "message": "x"
+      },
       "ru": "Картинка в одежде закреплена. Сначала снимите её.",
-      "en": "A picture in clothes is pinned. Unpin it first." },
-    { "about": "outfit", "status": 409, "body": { "error": "image_reference_pending", "code": "image_reference_pending", "message": "x" },
+      "en": "A picture in clothes is pinned. Unpin it first."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "error": "image_reference_pending",
+        "code": "image_reference_pending",
+        "message": "x"
+      },
       "ru": "Картинка в одежде уже создаётся. Дождитесь окончания серии.",
-      "en": "A picture in clothes is already being created. Wait for the series to finish." },
-    { "about": "outfit", "status": 409, "body": { "series_per_day": 2, "error": "image_reference_series_exhausted", "code": "image_reference_series_exhausted", "message": "x" },
+      "en": "A picture in clothes is already being created. Wait for the series to finish."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "series_per_day": 2,
+        "error": "image_reference_series_exhausted",
+        "code": "image_reference_series_exhausted",
+        "message": "x"
+      },
       "ru": "За сутки уже было серий: 2. Попробуйте завтра или нажмите «Создать заново».",
-      "en": "Series in the last 24 h: 2, the limit. Try tomorrow or press “Create again”." },
-    { "about": "outfit", "status": 409, "body": { "overridable": true, "error": "candidate_not_verified", "code": "candidate_not_verified", "message": "x" },
+      "en": "Series in the last 24 h: 2, the limit. Try tomorrow or press “Create again”."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "overridable": true,
+        "error": "candidate_not_verified",
+        "code": "candidate_not_verified",
+        "message": "x"
+      },
       "ru": "Картинка не прошла проверку. Нажмите «Использовать всё равно», если она подходит.",
-      "en": "The picture did not pass the check. Press “Use anyway” if it fits." },
-    { "about": "outfit", "status": 409, "body": { "problems": ["waist_failed"], "error": "candidate_without_waist", "code": "candidate_without_waist", "message": "x" },
+      "en": "The picture did not pass the check. Press “Use anyway” if it fits."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "problems": [
+          "waist_failed"
+        ],
+        "error": "candidate_without_waist",
+        "code": "candidate_without_waist",
+        "message": "x"
+      },
       "ru": "Этот вариант нельзя закрепить: на нём не нашли лицо, обрезать по пояс нечего. Создайте новые варианты.",
-      "en": "This option cannot be pinned: no face was found, so there is no waist crop. Create new options." },
-    { "about": "voice", "status": 409, "body": { "error": "reference_locked", "code": "reference_locked", "message": "x" },
+      "en": "This option cannot be pinned: no face was found, so there is no waist crop. Create new options."
+    },
+    {
+      "about": "outfit",
+      "status": 409,
+      "body": {
+        "error": "no_reference_worker",
+        "code": "no_reference_worker",
+        "message": "x"
+      },
+      "ru": "Нет подходящего GPU-сервера для референсов. Кадры рисуются по описанию.",
+      "en": "No suitable GPU server for references. Frames are drawn from the description."
+    },
+    {
+      "about": "voice",
+      "status": 409,
+      "body": {
+        "error": "reference_locked",
+        "code": "reference_locked",
+        "message": "x"
+      },
       "ru": "Референс голоса закреплён. Сначала открепите его.",
-      "en": "A voice reference is pinned. Unpin it first." },
-    { "about": "voice", "status": 409, "body": { "error": "candidate_locked", "code": "candidate_locked", "message": "x" },
+      "en": "A voice reference is pinned. Unpin it first."
+    },
+    {
+      "about": "voice",
+      "status": 409,
+      "body": {
+        "error": "candidate_locked",
+        "code": "candidate_locked",
+        "message": "x"
+      },
       "ru": "Этот кандидат закреплён как референс. Сначала открепите его.",
-      "en": "This candidate is the pinned reference. Unpin it first." },
-    { "about": "voice", "status": 409, "body": { "overridable": true, "error": "candidate_not_verified", "code": "candidate_not_verified", "message": "x" },
+      "en": "This candidate is the pinned reference. Unpin it first."
+    },
+    {
+      "about": "voice",
+      "status": 409,
+      "body": {
+        "overridable": true,
+        "error": "candidate_not_verified",
+        "code": "candidate_not_verified",
+        "message": "x"
+      },
       "ru": "Проверка голоса не пройдена. Нажмите «Использовать всё равно», если запись подходит.",
-      "en": "The voice did not pass the check. Press “Use anyway” if the recording fits." },
-    { "about": "voice", "status": 409, "body": { "error": "candidate_not_overridable", "code": "candidate_not_overridable", "message": "x" },
+      "en": "The voice did not pass the check. Press “Use anyway” if the recording fits."
+    },
+    {
+      "about": "voice",
+      "status": 409,
+      "body": {
+        "error": "candidate_not_overridable",
+        "code": "candidate_not_overridable",
+        "message": "x"
+      },
       "ru": "Эту запись закрепить нельзя: не подходит формат или длительность.",
-      "en": "This recording cannot be pinned: its format or length does not fit." },
-    { "about": "generate", "status": 409, "body": { "character_ids": ["yura"], "looks": ["yura.coat"], "error": "image_reference_required", "code": "image_reference_required", "message": "x" },
+      "en": "This recording cannot be pinned: its format or length does not fit."
+    },
+    {
+      "about": "generate",
+      "status": 409,
+      "body": {
+        "character_ids": [
+          "yura"
+        ],
+        "looks": [
+          "yura.coat"
+        ],
+        "error": "image_reference_required",
+        "code": "image_reference_required",
+        "message": "x"
+      },
       "ru": "Референс-картинка героя не работает: yura. Откройте карточку героя и нажмите «Создать заново».",
-      "en": "The reference picture of the hero is not usable: yura. Open the hero card and press “Create again”." },
-    { "about": "generate", "status": 409, "body": { "character_ids": ["yura", "anna"], "series_per_day": 2, "error": "image_reference_auto_exhausted", "code": "image_reference_auto_exhausted", "message": "x" },
+      "en": "The reference picture of the hero is not usable: yura. Open the hero card and press “Create again”."
+    },
+    {
+      "about": "generate",
+      "status": 409,
+      "body": {
+        "character_ids": [
+          "yura",
+          "anna"
+        ],
+        "series_per_day": 2,
+        "error": "image_reference_auto_exhausted",
+        "code": "image_reference_auto_exhausted",
+        "message": "x"
+      },
       "ru": "Не удалось создать референс-картинку: yura, anna (две попытки за сутки). Откройте карточку героя: закрепите вариант или нажмите «Создать заново».",
-      "en": "Could not create the reference picture: yura, anna (two attempts today). Open the hero card: pin an option or press “Create again”." }
+      "en": "Could not create the reference picture: yura, anna (two attempts today). Open the hero card: pin an option or press “Create again”."
+    }
   ]
 }

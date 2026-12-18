@@ -322,6 +322,9 @@
     <string name="image_stale">Устарело</string>
     <string name="image_stale_label">%1$s · устарело</string>
     <string name="image_stale_hint">Данные кадра изменились — перегенерируйте</string>
+    <string name="image_no_reference">без референса</string>
+    <string name="image_no_reference_label">%1$s · без референса</string>
+    <string name="image_no_reference_hint">Нарисован по описанию героя, без референса</string>
     <!-- Метка типа в карточке страницы (VBOOK_V5_API.md §8) -->
     <string name="page_kind_cover">Обложка</string>
     <string name="page_kind_chapter_title">Титул главы</string>
@@ -1072,6 +1075,7 @@
     <string name="hero_img_series">Серий за сутки: %1$d из %2$d</string>
     <string name="hero_img_uploaded">загружено, без проверки</string>
     <string name="hero_img_cand_pending">создаётся…</string>
+    <string name="hero_img_cand_creating">Создаётся</string>
     <string name="hero_img_cand_failed">не удалось</string>
     <string name="hero_img_cand_approved">проверка пройдена</string>
     <string name="hero_img_cand_review">посмотрите</string>
@@ -1277,7 +1281,17 @@
     <string name="image_mode_quality">Качество</string>
     <string name="image_mode_draft">Черновик</string>
     <string name="image_mode_hint">Черновик рисуется быстрее, но хуже.</string>
-    <string name="image_profile_confirm_title">Сменить способ рисования?</string>
+    <string name="image_profile_confirm_title">Сменить режим рисования?</string>
+    <string name="image_path_reference">Картинки рисуются по референсам героев</string>
+    <string name="image_path_text_no_worker">Картинки рисуются по описанию: нет подходящего GPU-сервера</string>
+    <string name="image_path_text">Картинки рисуются по описанию</string>
+    <string name="image_ref_text_clothes_empty">одежда не описана</string>
+    <string name="image_ref_text_auto_failed">референс не удалось создать</string>
+    <string name="image_ref_text_auto_exhausted">серии на сегодня закончились</string>
+    <string name="image_ref_text_reference_broken">референс не работает</string>
+    <string name="image_ref_text_unknown">причина неизвестна</string>
+    <string name="gen_image_refs_text">По тексту: %1$s</string>
+    <string name="hero_err_no_reference_worker">Нет подходящего GPU-сервера для референсов. Кадры рисуются по описанию.</string>
     <string name="image_profile_counting">Считаем, сколько картинок устареет…</string>
     <string name="image_profile_will_stale">Устареет картинок: %1$s</string>
     <string name="image_profile_will_stale_video">Устареет видео сцен: %1$s</string>

@@ -12,6 +12,7 @@ import com.example.animastor.network.ProgressStream
 import com.example.animastor.network.GenProgressStream
 import com.example.animastor.repository.GenProgress
 import com.example.animastor.repository.GenerateApiV2
+import com.example.animastor.repository.GenImageRefsText
 import com.example.animastor.repository.GenerateStopRequest
 import com.example.animastor.network.ConnectivityObserver
 import com.example.animastor.network.RetrofitClient
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -59,6 +61,7 @@ class GenerateViewModel(
 
     companion object {
         private const val TAG = "GenVM"
+        const val HERO_SERIES_POLL_MS = 1500L
 
         val factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -197,6 +200,54 @@ class GenerateViewModel(
      *
      * Вызывается один раз при загрузке GenerateFragment.onViewCreated.
      */
+    /**
+     * A hero-card portrait/outfit series was started (POST …/image-refs/candidates
+     * returned command_id). It is a real orchestration command, but it did not go
+     * through startGeneration, so the Generator nav icon would not pulse. Arm the
+     * RUNNING status, the timer and the progress poll; poll GET /generate/progress
+     * until this command is terminal, then SUCCESS (or ERROR) — like an ordinary
+     * generation (web parity: generateStore.trackHeroSeries).
+     */
+    fun noteHeroSeriesStarted(commandId: String?) {
+        val cid = commandId?.takeIf { it.isNotBlank() } ?: return
+        val bid = bookId.takeIf { it.isNotBlank() } ?: return
+        val token = ++heroSeriesToken
+        val wasRunning = _isRegenerating.value
+        _generationStatus.value = GenerationStatus.RUNNING
+        _isRegenerating.value = true
+        if (timerStartedAt <= 0L) startTimer()
+        if (!wasRunning) startProgressStream(bid)
+        heroSeriesJob?.cancel()
+        heroSeriesJob = viewModelScope.launch {
+            var misses = 0
+            while (isActive && token == heroSeriesToken) {
+                delay(HERO_SERIES_POLL_MS)
+                val agg = runCatching { _repository.getGenerateProgress(bid) }.getOrNull() ?: continue
+                if (token != heroSeriesToken) return@launch
+                val cmd = agg.commands.firstOrNull { it.command_id == cid }
+                if (cmd == null) {
+                    misses += 1
+                    if (misses >= 3) { settleHeroSeries(token, "done", false); return@launch }
+                    continue
+                }
+                if (cmd.status == "active") { misses = 0; continue }
+                val othersActive = agg.commands.any { it.command_id != cid && it.status == "active" }
+                settleHeroSeries(token, cmd.status, othersActive)
+                return@launch
+            }
+        }
+    }
+
+    private fun settleHeroSeries(token: Int, status: String, othersActive: Boolean) {
+        if (token != heroSeriesToken) return
+        heroSeriesToken += 1
+        if (othersActive) return // another generation keeps the pulse and its stream
+        _isRegenerating.value = false
+        stopProgressStream()
+        stopTimer()
+        _generationStatus.value = if (status == "failed" || status == "partial") GenerationStatus.ERROR else GenerationStatus.SUCCESS
+    }
+
     suspend fun checkAndRestoreGenerationState() {
         val currentBookId = bookId
         if (currentBookId.isBlank()) return
@@ -484,6 +535,10 @@ class GenerateViewModel(
 
     private var generationJob: Job? = null
 
+    /** Hero-card series (a real image_reference command): the nav-icon pulse watcher. */
+    private var heroSeriesJob: Job? = null
+    private var heroSeriesToken = 0
+
     /**
      * Monotonic token for VBook poll generations: incremented on every
      * startVBookGeneration so a cancelled/superseded poll loop (or its failure
@@ -520,6 +575,10 @@ class GenerateViewModel(
 
     private val _layerConfigLoaded = MutableStateFlow(false)
     val layerConfigLoadedFlow: StateFlow<Boolean> = _layerConfigLoaded.asStateFlow()
+
+    /** IMAGE_REFERENCES.md §2, §8.1: the actual path of the book from GET /layer-config. */
+    private val _imagePath = MutableStateFlow<ImageProfile?>(null)
+    val imagePathFlow: StateFlow<ImageProfile?> = _imagePath.asStateFlow()
 
     // ── Layer-config write serialization (E2E 02.11) ─────────────
     // One PUT per user action: LayerConfigSync coalesces one action's
@@ -640,11 +699,13 @@ class GenerateViewModel(
     suspend fun loadLayerConfig() {
         val currentBookId = bookId
         if (currentBookId.isBlank()) {
+            _imagePath.value = null
             _layerConfigLoaded.value = true
             return
         }
         runCatching { _repository.getLayerConfig(currentBookId) }
             .onSuccess { cfg ->
+                _imagePath.value = ImageProfile.of(cfg)
                 _audioEnabled.value = cfg.audio_enabled
                 imageEnabled = cfg.image_enabled
                 _videoEnabled.value = cfg.video_enabled
@@ -669,6 +730,7 @@ class GenerateViewModel(
             }
             .onFailure { e ->
                 Log.w(TAG, "loadLayerConfig failed: ${e.message}")
+                _imagePath.value = null
                 _layerConfigLoaded.value = true
             }
     }
@@ -2243,6 +2305,7 @@ class GenerateViewModel(
                 voicesPreparing = sw.voices_preparing,
                 voiceSkipped = sw.voice_skipped,
                 imageRefsPreparing = sw.image_refs_preparing,
+                imageRefsText = sw.image_refs_text.orEmpty(),
                 imageRefSkipped = sw.image_ref_skipped
             ))
         }
@@ -2475,6 +2538,8 @@ data class TaskRow(
     val voiceSkipped: Int = 0,
     /** IMAGE_REFERENCES.md §5: «Готовим референсы: Юра, Анна». */
     val imageRefsPreparing: String? = null,
+    /** IMAGE_REFERENCES.md §5.4: heroes drawn from the text and why. */
+    val imageRefsText: List<GenImageRefsText> = emptyList(),
     /** «Пропущено сцен: N — нет референса героя». */
     val imageRefSkipped: Int = 0
 )

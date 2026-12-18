@@ -114,31 +114,32 @@ class ImageProfileTest {
         return ImageProfileController(Repository(api, SimpleDiskCache(tmp.root)), "b1", ImageProfile.of(config(name))!!)
     }
 
-    @Test fun `profile - the count first, then the save, no generation`() = runBlocking {
+    @Test fun `profile - only the mode is chosen and saved, no generation`() = runBlocking {
         answers["GET $profilePath"] = 200 to obj("profile_affected", "some").toString()
+        answers["PUT $configPath"] = 200 to obj("layer_config", "new_draft").toString()
         val c = settings()
         assertFalse(c.apply()) // nothing is chosen
-        c.pick(c.current.copy(profile = ImageProfile.REFERENCE))
-        assertEquals(listOf("GET $profilePath?image_profile=reference&image_reference_mode=quality"), seen.map { it.first })
-        assertEquals(listOf("По референсам · Качество", "Устареет картинок: 5", "Устареет видео сцен: 2", "Генерация сама не запустится."), c.dialogLines().map { text("ru", it) })
-        assertEquals(listOf("From references · Quality", "Images that will go out of date: 5", "Scene videos that will go out of date: 2", "Generation does not start by itself."), c.dialogLines().map { text("en", it) })
-        assertEquals("passport", c.current.profile)
+        c.pick(ImageProfile.DRAFT)
+        assertEquals(listOf("GET $profilePath?image_reference_mode=draft"), seen.map { it.first })
+        assertEquals(listOf("Черновик", "Устареет картинок: 5", "Устареет видео сцен: 2", "Генерация сама не запустится."), c.dialogLines().map { text("ru", it) })
+        assertEquals(listOf("Draft", "Images that will go out of date: 5", "Scene videos that will go out of date: 2", "Generation does not start by itself."), c.dialogLines().map { text("en", it) })
+        assertEquals("quality", c.current.mode)
         assertTrue(c.apply())
         assertEquals(1, writes().size)
         assertEquals("PUT $configPath", writes()[0].first)
-        assertEquals(JsonParser.parseString("""{"image_profile":"reference","image_reference_mode":"quality"}"""), JsonParser.parseString(writes()[0].second))
-        assertEquals("reference", c.current.profile); assertEquals(5, c.saved); assertNull(c.ask)
+        assertEquals(JsonParser.parseString("""{"image_reference_mode":"draft"}"""), JsonParser.parseString(writes()[0].second))
+        assertEquals("draft", c.current.mode); assertEquals(5, c.saved); assertNull(c.ask)
     }
 
-    @Test fun `profile - cancel saves nothing, the mode goes the same way`() = runBlocking {
+    @Test fun `profile - cancel saves nothing, the same mode asks nothing`() = runBlocking {
         answers["GET $profilePath"] = 200 to obj("profile_affected", "none").toString()
         val c = settings("new_reference")
-        c.pick(c.current.copy(mode = ImageProfile.DRAFT))
-        assertEquals(listOf("По референсам · Черновик", "Готовые картинки не устареют.", "Генерация сама не запустится."), c.dialogLines().map { text("ru", it) })
+        c.pick(ImageProfile.DRAFT)
+        assertEquals(listOf("Черновик", "Готовые картинки не устареют.", "Генерация сама не запустится."), c.dialogLines().map { text("ru", it) })
         c.cancel()
         assertFalse(c.apply())
         assertEquals("quality", c.current.mode); assertEquals(0, writes().size)
-        c.pick(c.current) // the same choice asks nothing
+        c.pick(c.current.mode) // the same choice asks nothing
         assertNull(c.ask); assertEquals(1, seen.size)
     }
 
@@ -147,23 +148,35 @@ class ImageProfileTest {
         answers["GET $profilePath"] = 200 to obj("profile_affected", "some").toString()
         answers["PUT $configPath"] = 409 to busy.get("body").toString()
         val c = settings()
-        c.pick(c.current.copy(profile = ImageProfile.REFERENCE))
+        c.pick(ImageProfile.DRAFT)
         assertFalse(c.apply())
         for (lang in listOf("ru", "en")) assertEquals(busy.get(lang).asString, text(lang, c.dialogLines().last()))
-        assertEquals("passport", c.current.profile); assertNotNull(c.ask); assertNull(c.saved)
+        assertEquals("quality", c.current.mode); assertNotNull(c.ask); assertNull(c.saved)
     }
 
     @Test fun `profile - without the count nothing can be saved`() = runBlocking {
         answers["GET $profilePath"] = 500 to """{"error":"boom"}"""
         val c = settings()
-        c.pick(c.current.copy(profile = ImageProfile.REFERENCE))
+        c.pick(ImageProfile.DRAFT)
         assertFalse(c.canApply); assertFalse(c.apply())
         assertEquals("boom", text("ru", c.dialogLines().last())); assertEquals(0, writes().size)
     }
 
     @Test fun `profile - an old server has no setting`() {
         assertNull(ImageProfile.of(config("old_server"))); assertNull(ImageProfile.of(null))
-        assertEquals(ImageProfile("reference", "quality"), ImageProfile.of(config("new_reference")))
+        assertEquals(ImageProfile("reference", "quality", null), ImageProfile.of(config("new_reference")))
+        assertEquals(ImageProfile("reference", "draft", null), ImageProfile.of(config("new_draft")))
+        assertEquals("no_reference_worker", ImageProfile.of(config("new_passport"))!!.pathReason)
+    }
+
+    @Test fun `path line - by references and by text without a node in ru and en`() {
+        for ((name, key) in listOf("new_reference" to "reference", "new_passport" to "text_no_worker")) {
+            val p = ImageProfile.of(config(name))!!
+            for (lang in listOf("ru", "en")) {
+                val line = str(lang, p.pathReasonKey)
+                assertEquals(obj("path_lines", key).get(lang).asString, line)
+            }
+        }
     }
 
     // ── 2. «Одежда» ──────────────────────────────────────────────────────
@@ -301,17 +314,29 @@ class ImageProfileTest {
 
     // ── 6. Progress and 409 ──────────────────────────────────────────────
 
-    @Test fun `progress - «Готовим референсы» on the images row only`() {
+    @Test fun `progress - «Готовим референсы» and «По тексту» on the images row only`() {
         val p = obj("progress")
         val agg = JsonParser.parseString("""{"book_id":"b1","active":true,"commands":[{"command_id":"c1","status":"active","layers":["image","video"]}]}""").asJsonObject
-        agg.getAsJsonArray("commands")[0].asJsonObject.apply { add("image_refs_preparing", p.get("image_refs_preparing")); add("skipped", p.get("skipped")) }
+        agg.getAsJsonArray("commands")[0].asJsonObject.apply {
+            add("image_refs_preparing", p.get("image_refs_preparing")); add("skipped", p.get("skipped"))
+            add("image_refs_text", p.get("image_refs_text"))
+        }
         val (image, video) = GenerateApiV2.aggregateToPanel(gson.fromJson(agg, GenProgress::class.java)).tasks
         assertEquals(p.get("names").asString, image.image_refs_preparing); assertEquals(p.get("skipped_count").asInt, image.image_ref_skipped)
         assertNull(video.image_refs_preparing); assertEquals(0, video.image_ref_skipped)
+        assertNotNull(image.image_refs_text); assertNull(video.image_refs_text)
+        for (lang in listOf("ru", "en")) {
+            val line = GenerateApiV2.imageRefsTextLine(image.image_refs_text) { key, args -> str(lang, key, args) }
+            assertEquals(p.get("image_refs_text_$lang").asString, line)
+        }
+        assertEquals("одежда не описана", str("ru", GenerateApiV2.imageRefsTextReasonKey("clothes_empty")))
+        assertEquals("clothes are not described", str("en", GenerateApiV2.imageRefsTextReasonKey("clothes_empty")))
+        assertEquals("причина неизвестна", str("ru", GenerateApiV2.imageRefsTextReasonKey("other")))
         assertEquals("Готовим референсы: Юра, anna", str("ru", "gen_image_refs_preparing", listOf(image.image_refs_preparing!!)))
         assertEquals("Пропущено сцен: 4 — нет референса героя", str("ru", "gen_image_ref_skipped", listOf(4)))
         assertEquals("Preparing references: Юра, anna", str("en", "gen_image_refs_preparing", listOf(image.image_refs_preparing!!)))
         assertNull(GenerateApiV2.imageRefsPreparingNames(null)); assertEquals(0, GenerateApiV2.imageRefSkippedCount(null))
+        assertNull(GenerateApiV2.imageRefsTextLine(null) { k, a -> str("ru", k, a) })
     }
 
     @Test fun `every 409 has its text in ru and en`() {

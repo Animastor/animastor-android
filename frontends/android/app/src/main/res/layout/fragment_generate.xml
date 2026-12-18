@@ -458,6 +458,16 @@
                             android:checked="false" />
                     </LinearLayout>
 
+                    <!-- Book image path (IMAGE_REFERENCES.md §8.1) -->
+                    <TextView
+                        android:id="@+id/genImagePath"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textSize="12sp"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:visibility="gone" />
+
                     <!-- Progress rows container -->
                     <LinearLayout
                         android:id="@+id/imageProgressList"

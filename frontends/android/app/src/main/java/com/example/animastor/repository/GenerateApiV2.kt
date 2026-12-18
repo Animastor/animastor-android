@@ -122,6 +122,22 @@ data class GenCommand(
     val voices_preparing: List<GenVoicePreparing>? = null,
     /** IMAGE_REFERENCES.md §5: hero references the images of this command wait for */
     val image_refs_preparing: List<GenImageRefPreparing>? = null,
+    /** IMAGE_REFERENCES.md §5.4: heroes drawn from the text and why */
+    val image_refs_text: List<GenImageRefsText>? = null,
+    /** IMAGE_REFERENCES.md §8.1: the path the command drew by, when by text for want of a node */
+    val image_path: GenImagePath? = null,
+)
+
+data class GenImageRefsText(
+    val hero_id: String = "",
+    val look: String? = null,
+    val name: String? = null,
+    val reason: String? = null,
+)
+
+data class GenImagePath(
+    val image_profile: String? = null,
+    val reason: String? = null,
 )
 
 data class GenImageRefPreparing(
@@ -239,6 +255,7 @@ object GenerateApiV2 {
             voices_preparing = if (layer == "audio") voicesPreparing(c) else null,
             voice_skipped = if (layer == "audio") voiceSkippedCount(c) else 0,
             image_refs_preparing = if (layer == "image") imageRefsPreparingNames(c) else null,
+            image_refs_text = if (layer == "image") c.image_refs_text else null,
             image_ref_skipped = if (layer == "image") imageRefSkippedCount(c) else 0,
         )
     }
@@ -270,6 +287,25 @@ object GenerateApiV2 {
 
     fun imageRefSkippedCount(c: GenCommand?): Int =
         IMAGE_REF_SKIP_REASONS.flatMap { c?.skipped?.get(it).orEmpty() }.toSet().size
+
+    /** IMAGE_REFERENCES.md §5.4: the reason → the string key of its text. */
+    fun imageRefsTextReasonKey(reason: String?): String = when (reason) {
+        "clothes_empty" -> "image_ref_text_clothes_empty"
+        "auto_failed" -> "image_ref_text_auto_failed"
+        "auto_exhausted" -> "image_ref_text_auto_exhausted"
+        "reference_broken" -> "image_ref_text_reference_broken"
+        else -> "image_ref_text_unknown"
+    }
+
+    /** «По тексту: Светлана — одежда не описана; …»; null — none drawn from the text. */
+    fun imageRefsTextLine(items: List<GenImageRefsText>?, text: (String, List<Any>) -> String): String? {
+        if (items.isNullOrEmpty()) return null
+        val body = items.joinToString("; ") { x ->
+            val name = x.name?.takeIf { it.isNotBlank() } ?: x.hero_id
+            "$name — ${text(imageRefsTextReasonKey(x.reason), emptyList())}"
+        }
+        return text("gen_image_refs_text", listOf(body))
+    }
 
     /** GET /generate/progress (or a stream event's `progress`) → the Generator row model. */
     fun aggregateToPanel(agg: GenProgress?): ProgressPanelResponse {
