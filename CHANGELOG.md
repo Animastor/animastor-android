@@ -3,6 +3,15 @@
 Нормативно — `animastor-docs` (`CHANGELOG.md`, `architecture/ORCHESTRATION_V2.md` §11,
 паритет — `architecture/ANDROID_WEB_PARITY.md`). Здесь — краткая запись по репозиторию.
 
+## 0.8.14 (51) — 2026-12-19 — плеер перечитывает очередь при показе вкладки (ветка `fix/player-stale-queue`)
+
+- Нормативно — `animastor-docs` `05-frontend/PLAYER_STATE.md` «Повторный показ «Плеера»», `architecture/ANDROID_WEB_PARITY.md`
+  (web `@animastor/web-player` 0.3.1). Отчёт — `reports/2026-12-19/voice-pin-not-applied.md`.
+- `PlayFragment.onHiddenChanged(false)` → `PlaybackViewModel.refreshQueueIfChanged`: книга уже в плеере → `GET /playback-queue`;
+  порядок / версионные URL / длительность / черновик отличаются (`queuePlaysDifferently`) → мягкое обновление, как после
+  генерации; иначе ничего. Другая книга → `ensureInitialized`. Отложенный внешний переход (`pendingExternalSeek`) — свой путь.
+- Версия 0.8.14 (51). Тест: `PlayerQueueRefreshTest`.
+
 ## 0.8.12 (49) — 2026-12-18 — окно входа не открывается пачкой (ветка `fix/auth-dialog-loop`)
 
 - Нормативно — `animastor-docs` `architecture/AUTH_IMPLEMENTATION.md` §4, `architecture/ANDROID_WEB_PARITY.md`.

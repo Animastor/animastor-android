@@ -14,6 +14,7 @@ import com.example.animastor.repository.PAGES_CHAPTER
 import com.example.animastor.repository.PlaybackQueue
 import com.example.animastor.repository.Repository
 import com.example.animastor.repository.SceneRef
+import com.example.animastor.repository.queuePlaysDifferently
 import com.example.animastor.repository.queueRefs
 import com.example.animastor.util.MediaDecoder
 import com.example.animastor.util.SimpleDiskCache
@@ -477,6 +478,31 @@ class PlaybackViewModel(
             }
             applyQueue(targetBookId, queue.build_id.ifBlank { targetBuildId }, queue, softRefresh)
             Log.i(TAG, "loadQueue: ${sceneQueue.size}/${queue.total} playable elements (background=${queue.background?.image != null})")
+            backgroundUrl = queue.background?.image
+            loadBackgroundIntoState(targetBookId, backgroundUrl)
+        }
+    }
+
+    /**
+     * The Play tab is shown again for the book already loaded: re-read GET
+     * /playback-queue and apply it as a soft refresh only when it plays
+     * differently ([queuePlaysDifferently]) — audio regenerated without the
+     * generation-finished event (web: the Generator page closed) gets its new
+     * versioned URL. Unchanged → nothing (position and phase stay). Web
+     * playbackStore.refreshQueueIfChanged parity.
+     */
+    fun refreshQueueIfChanged(targetBookId: String, targetBuildId: String) {
+        if (bookId.isBlank() || bookId != targetBookId) {
+            ensureInitialized(targetBookId, targetBuildId)
+            return
+        }
+        viewModelScope.launch {
+            val queue = runCatching { _repository.getPlaybackQueue(targetBookId) }.getOrNull() ?: return@launch
+            if (bookId != targetBookId) return@launch
+            val current = sceneQueue.mapNotNull { queueRefsByKey[it] }
+            if (!queuePlaysDifferently(current, queueRefs(queue))) return@launch
+            Log.i(TAG, "refreshQueueIfChanged: queue of $targetBookId changed — soft refresh")
+            applyQueue(targetBookId, queue.build_id.ifBlank { targetBuildId }, queue, softRefresh = true)
             backgroundUrl = queue.background?.image
             loadBackgroundIntoState(targetBookId, backgroundUrl)
         }
