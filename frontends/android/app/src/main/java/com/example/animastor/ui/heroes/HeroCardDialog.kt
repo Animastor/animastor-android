@@ -768,6 +768,7 @@ class HeroCardDialog(
             if (!b.broken) outfitBox.addView(outfitPicture(ref.sha256, 144, { controller.outfitBytes(lookId) },
                 { showHeroZoom({ controller.outfitBytes(lookId) }, ctx.heroStr("hero_outfit_title")) }).muted(b.stale).apply { contentDescription = ctx.heroStr("hero_outfit_title") })
             b.pinned?.let { outfitBox.addView(label(ctx, HeroOutfitLogic.candidateLine(it, str), 13f)) }
+            if (b.checkFeet) outfitBox.addView(banner(ctx, listOf(ctx.heroStr("hero_feet_note"), ctx.heroStr("hero_outfit_feet_hint")).joinToString("\n"), "warn").apply { tag = "outfit-feet" })
             outfitBox.addView(hint(ctx, listOfNotNull(ref.model, ref.file?.let(::refFileName)).joinToString(" · ")))
             b.hintKey?.let { outfitBox.addView(banner(ctx, ctx.heroStr(it), "warn")) }
             if (b.autoReview) outfitBox.addView(banner(ctx, ctx.heroStr("hero_outfit_auto_review"), "warn"))
@@ -832,7 +833,9 @@ class HeroCardDialog(
             box.addView(outfitPicture(sha, null, { controller.candidateBytes(o.c.name) },
                 if (sha != null) ({ showHeroZoom({ controller.candidateBytes(o.c.name) }, o.c.candidate_id ?: ctx.heroStr("hero_outfit_title")) }) else null))
         }
-        box.addView(hint(ctx, HeroOutfitLogic.candidateLine(o.c, str)))
+        val line = HeroOutfitLogic.candidateLine(o.c, str)
+        if (o.c.check_feet == true) box.addView(banner(ctx, line, "warn").apply { tag = "outfit-candidate-feet" })
+        else box.addView(hint(ctx, line))
         if (o.noWaist) box.addView(hint(ctx, ctx.heroStr("hero_outfit_no_waist")))
         if (o.canPin) box.addView(button(ctx, "✓ " + ctx.heroStr("hero_img_pin")) { launchAction { controller.pinOutfit(lookId, o.c) } }.apply { isEnabled = !controller.busy })
         if (o.canOverride) box.addView(button(ctx, ctx.heroStr("hero_ref_override")) {

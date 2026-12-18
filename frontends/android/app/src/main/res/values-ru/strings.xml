@@ -1335,6 +1335,8 @@
     <string name="hero_marks_title">Проверьте приметы</string>
     <string name="hero_marks_text">Модель путает стороны. Сравните картинки с описанием: %1$s.</string>
     <string name="hero_marks_unclear">Неясно, с какой это стороны: %1$s. Напишите во внешности от лица героя: «her left …» или «his left …».</string>
+    <string name="hero_feet_note">Проверьте ступни: подошвы у края кадра</string>
+    <string name="hero_outfit_feet_hint">Если ноги обрезаны, создайте новые варианты</string>
     <string name="hero_img_affected">Устарело картинок: %1$s</string>
     <string name="hero_img_affected_video">Видео сцен тоже устарело: %1$s</string>
     <string name="hero_img_affected_go">Сгенерировать картинки</string>

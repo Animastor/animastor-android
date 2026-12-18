@@ -36,6 +36,8 @@ object HeroOutfitLogic {
         /** «создан автоматически» */
         val auto: Boolean,
         val autoReview: Boolean,
+        /** The pinned A has the soles at the bottom edge: «Проверьте ступни» and the hint. */
+        val checkFeet: Boolean,
         val broken: Boolean,
         val stale: Boolean,
         /** The line under a broken / stale picture. */
@@ -77,6 +79,7 @@ object HeroOutfitLogic {
             hasRef = ref != null,
             auto = auto,
             autoReview = auto && state == "ok" && d.reference_auto_verdict == "review",
+            checkFeet = d.check_feet == true,
             broken = broken,
             stale = stale,
             hintKey = when {
